@@ -22,7 +22,7 @@ import (
 	"github.com/vikramwish/deadbolt/internal/vault"
 )
 
-const version = "0.1.0"
+const version = "0.3.0"
 
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
@@ -46,6 +46,14 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 0
 	case "init":
 		return cmdInit(rest, stdout, stderr)
+	case "status":
+		return cmdStatus(rest, stdout, stderr)
+	case "doctor":
+		return cmdDoctor(rest, stdout, stderr)
+	case "key":
+		return cmdKey(rest, stdout, stderr)
+	case "policy":
+		return cmdPolicy(rest, stdout, stderr)
 	case "check":
 		return cmdCheck(rest, stdout, stderr)
 	case "hook":
@@ -60,6 +68,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return cmdVaultPrune(rest, stdout, stderr)
 	case "diff":
 		return cmdDiff(rest, stdout, stderr)
+	case "diff-snapshots":
+		return cmdDiffSnapshots(rest, stdout, stderr)
 	case "restore":
 		return cmdRestore(rest, stdout, stderr)
 	case "seal":
@@ -96,6 +106,10 @@ func printUsage(w io.Writer) {
 
 Usage:
   deadbolt init [--repo DIR] [--mode enforce|audit]
+  deadbolt status [--repo DIR] [--json]
+  deadbolt doctor [--repo DIR] [--json]
+  deadbolt key show [--json]
+  deadbolt policy list [--pack NAME] [--json] | validate [--repo DIR]
   deadbolt check [--repo DIR] [--cmd "..."] [--file PATH] [--staged] [--raw] [--json] [--sarif]
   deadbolt hook agent [--repo DIR]
   deadbolt snapshot [--repo DIR] [--reason "..."] [--json]
@@ -103,6 +117,7 @@ Usage:
   deadbolt vault-verify [--repo DIR] [--json]
   deadbolt vault-prune [--repo DIR] --keep N [--dry-run|--yes] [--json]
   deadbolt diff [--repo DIR] <snapshot-id> [--json]
+  deadbolt diff-snapshots [--repo DIR] <from-id> <to-id> [--json]
   deadbolt restore [--repo DIR] [--dest DIR] <snapshot-id> [--dry-run] [--yes] [--json]
   deadbolt seal [--repo DIR] [--json]
   deadbolt verify [--repo DIR] [--json] [--sarif]
@@ -155,6 +170,9 @@ func openContext(repoFlag string) (*context, error) {
 	}
 	kr, err := crypto.LoadOrCreateKeyring(home)
 	if err != nil {
+		return nil, err
+	}
+	if err := crypto.CheckTrustedKeyPin(kr); err != nil {
 		return nil, err
 	}
 	ls, err := ledger.Open(home, pol.RepoID, kr)
@@ -213,6 +231,10 @@ func cmdInit(args []string, stdout, stderr io.Writer) int {
 	}
 	kr, err := crypto.LoadOrCreateKeyring(home)
 	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	if err := crypto.CheckTrustedKeyPin(kr); err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
@@ -932,6 +954,10 @@ func cmdBundleVerify(args []string, stdout, stderr io.Writer) int {
 	kr, err := crypto.LoadKeyring(home)
 	if err != nil {
 		fmt.Fprintf(stderr, "cannot verify bundle signature without existing keyring: %v\n", err)
+		return 1
+	}
+	if err := crypto.CheckTrustedKeyPin(kr); err != nil {
+		fmt.Fprintln(stderr, err)
 		return 1
 	}
 	ok, reason, err := integrity.VerifyBundle(fs.Arg(0), kr)
