@@ -17,7 +17,7 @@ Deadbolt is a user-space, zero-dependency, local-first defense against accidenta
 ## Attacks Mitigated
 - Destructive shell/git commands (`reset --hard`, `clean -f`, `push --force`, `filter-branch`, `reflog expire`, `rm -rf`, `truncate`, `cp /dev/null`, `dd`, `chmod -R 777`).
 - Shell evasion (`bash -lc`, `eval`, `$(...)`, backticks, `base64 -d | sh`, `curl | bash`, `xargs rm`, inline Python/Node deletion).
-- Silent quality sabotage (newly added skips, >50% assertion removal using Go AST/token-scanner analysis immune to comment-stuffing, deleted test or CI workflow files, `continue-on-error: true`, `go test -run '^$'`, gutted `package.json` scripts).
+- Silent quality sabotage (newly added skips, >50% assertion removal with comment/string/docstring-aware scanning across Go, TypeScript/JS, Python, and Rust, deleted test/workflow files including `tests/*.rs`, `continue-on-error: true`, `go test -run '^$'`, gutted `package.json` scripts).
 - Credential exfiltration/writes and rogue git remotes (`git remote add`, `push --repo=`, `push --mirror`).
 - Self-tampering via relative, parent-relative (`../`), or absolute paths targeting policy, hooks, or anchor files.
 - Out-of-band file/mode tampering (sealed files, hook execute bit removal), truncated/bit-rotted blobs, upstream force-pushes, and forged records signed with unknown Ed25519 keys.

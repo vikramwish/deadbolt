@@ -21,7 +21,7 @@ All commands run offline except `remote-check --fetch`, use zero third-party Go 
 | `deadbolt snapshot [--reason "..."] [--json]` | Capture content-addressed checkpoint outside `.git`. |
 | `deadbolt snapshots [--deep] [--json]` | List valid checkpoints and flag corrupt/missing-blob snapshots (`--deep` checks full blob SHA-256). |
 | `deadbolt diff <snapshot-id> [--json]` | Compare a snapshot against the live workspace (content + mode). |
-| `deadbolt diff-snapshots <from-id> <to-id> [--json]` | Compare any two stored snapshots directly (content + mode). |
+| `deadbolt diff-snapshots [--stat] [--json] <from-id> <to-id>` | Compare any two stored snapshots directly (content + mode); `--stat` prints `+N ~M -D`. |
 | `deadbolt restore [--dest DIR] <snapshot-id> --dry-run\|--yes` | Pre-validated atomic rollback (takes pre-restore safety snapshot on in-place restore; `--dest` leaves live repo untouched). |
 | `deadbolt vault-verify [--json]` | Full SHA-256 bit-rot verification across all snapshots and referenced blobs. |
 | `deadbolt vault-prune --keep N --dry-run\|--yes [--json]` | Safe GC removing older manifests and unreferenced blobs (refuses to run if any snapshot fails deep verify). |
@@ -30,6 +30,8 @@ All commands run offline except `remote-check --fetch`, use zero third-party Go 
 | `deadbolt remote-check [--remote origin] [--fetch] [--json]` | Ancestry check detecting upstream force-pushes / `HISTORY_REWRITE` with ledger anchor protection. |
 | `deadbolt bundle [--out PATH] [--encrypt] [--passphrase-file PATH]` / `deadbolt bundle-verify <path>` / `deadbolt bundle-decrypt --out <path> [--passphrase-file PATH] <enc-path>` | Atomic offline `git bundle` export, optional `DEADBOLT-ENC-V1` encryption (AES-256-GCM + PBKDF2-HMAC-SHA256 600k iter, passphrase via `DEADBOLT_BACKUP_PASSPHRASE` or `--passphrase-file`), and strict Ed25519 + SHA-256 verification before writing plaintext. |
 | `deadbolt audit [--limit N] [--decision DENY]` / `deadbolt ledger-verify` | Query and verify `flock`/`LockFileEx`-serialized, hash-chained, Ed25519-signed `ledger.jsonl` + `ledger.head`. |
+| `deadbolt backup-all --out-dir DIR [--encrypt] [--passphrase-file PATH] [--json]` | Verify ledger & seals, then export a complete signed backup set (git bundle or `.bundle.dbenc`, `seal.json`, `ledger.anchor.json`, and signed `BACKUP_MANIFEST.json`). Refuses unhealthy state (exit `2`). |
+| `deadbolt export-audit --out PATH [--format jsonl\|csv] [--since SEQ] [--allow-tampered]` | Export hash-chained audit entries for SIEM or archives (verifies ledger first; refuses tampered ledger with exit `2` unless `--allow-tampered` is passed). |
 | `deadbolt anchor export --out PATH` / `deadbolt anchor verify <path>` | Export and verify an off-vault signed monotonic ledger head checkpoint. |
 | `deadbolt install [--scope repo\|user] [--git-hooks] [--dry-run]` | Non-destructive hook merge (`.bak` backup) and linked-worktree-aware git hook chaining. |
 | `deadbolt ui [--port 0] [--demo]` / `deadbolt export-html [--demo] [--out PATH]` | Loopback-only (`127.0.0.1`) forensics workbench with CSP + Host + CSRF token guards, or standalone offline HTML export. |

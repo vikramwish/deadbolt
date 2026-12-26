@@ -76,13 +76,10 @@ echo '{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command"
 ./deadbolt remote-check --remote origin --fetch
 ./deadbolt ledger-verify
 
-# Export a verified offline git bundle (optional AES-256-GCM encryption via DEADBOLT_BACKUP_PASSPHRASE) and ledger head anchor
-./deadbolt bundle --out /path/to/backup.bundle
-./deadbolt bundle --encrypt --out /path/to/backup.bundle.dbenc
-./deadbolt bundle-verify /path/to/backup.bundle
-./deadbolt bundle-decrypt --out /path/to/restored.bundle /path/to/backup.bundle.dbenc
-./deadbolt anchor export --out /path/to/head.anchor.json
-./deadbolt anchor verify /path/to/head.anchor.json
+# Export a full signed backup set (bundle, seal, ledger anchor, BACKUP_MANIFEST.json), or tamper-checked audit CSV/JSONL
+./deadbolt backup-all --encrypt --out-dir /path/to/backup-set
+./deadbolt export-audit --format csv --out /path/to/audit.csv
+./deadbolt maintain --keep 10 --dry-run
 
 # Deep-verify vault bit-rot, inspect health, compare snapshots, or emit SARIF 2.1.0 for CI
 ./deadbolt doctor
@@ -129,9 +126,9 @@ What is covered:
 - See [CLI Reference](docs/CLI.md) and [Threat Model](docs/THREAT_MODEL.md) for full command flags, exit codes, and trust boundaries.
 
 ## Roadmap
-- Add AST-aware assertion counting for TypeScript, Python, and Rust (Go `*_test.go` AST/scanner support shipped in `v0.4.0`).
 - Add optional `age` wire-format compatibility alongside Deadbolt's native `DEADBOLT-ENC-V1` (AES-256-GCM + PBKDF2-HMAC-SHA256) encrypted bundles.
-- Add interactive snapshot restore dry-run preview inside the local workbench UI.
+- Add interactive `backup-all` verification subcommand (`deadbolt backup-verify <dir>`) validating every file hash in `BACKUP_MANIFEST.json` offline.
+- Add Ed25519 key rotation workflow (`deadbolt key rotate`) re-signing local baselines cleanly with old-key provenance.
 
 ## What I learned
 - Keeping an anti-sabotage tool on Go's standard library alone eliminates an entire dependency supply-chain surface while delivering 9.2 ms end-to-end hook latency including `flock`, SHA-256 chaining, Ed25519 signing, and `fsync`.

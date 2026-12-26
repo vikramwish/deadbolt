@@ -41,3 +41,12 @@
 - **What**: Used stdlib `go/parser` + `go/ast` for complete `*_test.go` files and `go/scanner` fallback (ignoring comments, strings, and chars) for partial unified-diff fragments.
 - **Why**: Closes comment-stuffing and string-literal spoofing bypasses of `quality.assertions-removed` without adding tree-sitter or external parsers.
 - **Rejected**: Regex-only counting (trivially spoofed by `// t.Fatal(...)` comments).
+
+## D10: Zero-dependency lexical assertion scanners for TypeScript/JS, Python, and Rust
+- **What**: Implemented single-pass O(n) scanners (`internal/policy/assertions.go`) blanking comments, quotes, template literals, Python triple-quoted docstrings, and Rust nested block comments / raw strings (`r#"..."#`) before counting assertions. Fuzzed with `FuzzAssertionLexers`.
+- **Why**: Closes comment/docstring/string spoofing across the top four portfolio languages without pulling in tree-sitter C bindings or external parsers.
+- **Rejected**: Shipping CGO/tree-sitter dependencies (breaks zero-dependency static cross-compilation).
+
+## D11: Tamper-checked `export-audit` and unified `backup-all`
+- **What**: `export-audit` refuses to export a tampered ledger (exit `2`) unless `--allow-tampered` is explicitly supplied for forensic dumps; `backup-all` verifies ledger+seals before writing bundle, `seal.json`, `ledger.anchor.json`, and signed `BACKUP_MANIFEST.json` with SHA-256 digests.
+- **Why**: Ensures off-host archives and SIEM exports never silently launder corrupted evidence as clean.
