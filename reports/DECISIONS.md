@@ -23,3 +23,7 @@
 ## D5: MIT License, private-first repo visibility
 - **What**: MIT license. Create `vikramwish/deadbolt` as `PRIVATE` until CI is green, secret scan is clean, and README + screenshots are complete; then flip to `PUBLIC` and enable GitHub Pages for the static demo.
 - **Why**: Follows `AGENTS.md` autonomy dials and hard floor.
+## D6: MIT License + zero Claude dependency (owner direction)
+- **What**: Confirmed MIT license in `LICENSE`, removed Claude Design handoff dependency from `NEEDS_OWNER.md`, and kept all design, code, commits, and primary CLI hook interface vendor-agnostic (`deadbolt hook agent` primary, with optional compatibility support for standard `PreToolUse` JSON hooks used by multiple agents).
+- **Why**: Owner explicitly requested `MIT + no claude`.
+- **Rejected**: Invoking Claude CLI/Design or branding the tool exclusively around one vendor.
