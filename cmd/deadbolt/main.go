@@ -22,7 +22,7 @@ import (
 	"github.com/vikramwish/deadbolt/internal/vault"
 )
 
-const version = "0.4.0"
+const version = "0.5.0"
 
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
@@ -86,6 +86,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return cmdBundleVerify(rest, stdout, stderr)
 	case "bundle-decrypt":
 		return cmdBundleDecrypt(rest, stdout, stderr)
+	case "backup-all":
+		return cmdBackupAll(rest, stdout, stderr)
 	case "audit":
 		return cmdAudit(rest, stdout, stderr)
 	case "export-audit":
@@ -132,6 +134,7 @@ Usage:
   deadbolt bundle [--repo DIR] [--out PATH] [--encrypt] [--passphrase-file PATH] [--json]
   deadbolt bundle-verify <bundle-path> [--json]
   deadbolt bundle-decrypt --out <bundle-path> [--passphrase-file PATH] [--json] <enc-path>
+  deadbolt backup-all [--repo DIR] --out-dir DIR [--encrypt] [--passphrase-file PATH] [--json]
   deadbolt audit [--repo DIR] [--limit N] [--decision DENY] [--json]
   deadbolt export-audit [--repo DIR] --out PATH [--format jsonl|csv] [--since SEQ] [--allow-tampered]
   deadbolt ledger-verify [--repo DIR] [--json]

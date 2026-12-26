@@ -2,6 +2,20 @@
 
 All notable changes to Deadbolt are documented in this file.
 
+## v0.5.0 (2026-12-26)
+### Security, Policy & Assurance
+- Added zero-dependency, O(n) comment- and string-aware assertion lexers (`internal/policy/assertions.go`) for **TypeScript/JavaScript** (strips `//`, `/* */`, quotes, and backtick template literals), **Python** (strips `#`, quotes, and triple-quoted docstrings), and **Rust** (strips `//`, nested `/* /* */ */` block comments, raw strings `r#"..."#`, and char literals without consuming lifetimes). Also detects Rust integration test deletions (`tests/*.rs`).
+- Added `FuzzAssertionLexers` (`internal/policy/assertions_fuzz_test.go`, 127,051 execs / 0 panics) and `FuzzEnvelopeDecrypt` (`internal/crypto/envelope_fuzz_test.go`, 320,195 execs / 0 panics / 0 false authentications), wired into `scripts/fault-matrix.sh`.
+- Hardened PR/push CI (`.github/workflows/ci.yml`) with zero-third-party dependency enforcement and 3-platform cross-compilation; added scheduled `.github/workflows/nightly-assurance.yml` and tag-triggered `.github/workflows/release.yml` (5 stripped binaries + `SHA256SUMS.txt` via built-in `gh release create`).
+
+### Features & Operability
+- Added `deadbolt backup-all --out-dir DIR [--encrypt] [--passphrase-file PATH] [--json]`: refuses degraded state (exit `2`), exports offline git bundle (plain or `DEADBOLT-ENC-V1`), `seal.json`, signed `ledger.anchor.json`, and signed `BACKUP_MANIFEST.json` SHA-256 index (`0600` atomic writes).
+- Added `deadbolt maintain [--keep N] [--anchor-out PATH] --dry-run|--yes [--json]` safe automated housekeeping.
+- Added `deadbolt export-audit --out PATH [--format jsonl|csv] [--since SEQ] [--allow-tampered]` (refuses tampered ledger unless forensic override passed).
+- Added `deadbolt diff-snapshots --stat` one-line `+N ~M -D` output.
+- Added CSRF-protected `POST /api/vault/restore-preview` and interactive "Preview restore (dry-run)" button in the local workbench UI (non-mutating; desktop & mobile E2E verified).
+- Bumped CLI `version` to `0.5.0`.
+
 ## v0.4.0 (2026-12-26)
 ### Security & Backup Encryption
 - Added zero-dependency `DEADBOLT-ENC-V1` authenticated backup encryption (`internal/crypto/envelope.go`, `internal/integrity/bundle_enc.go`) using Go 1.24 stdlib `crypto/pbkdf2` (PBKDF2-HMAC-SHA256, 600,000 default iterations, `[100k, 10M]` bounds) + AES-256-GCM with the full 40-byte header as AAD, random salt/nonce, key zeroing (`clear(key)`), and `0600` atomic writes.
