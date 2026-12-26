@@ -71,11 +71,16 @@ func TestOpsCommandsDoctorStatusKeyPolicyAndDiffSnapshots(t *testing.T) {
 	if code := run([]string{"diff-snapshots", "--repo", repo, id1, id2}, nil, &out, &errBuf); code != 0 || !strings.Contains(out.String(), "+ extra.txt") {
 		t.Fatalf("diff-snapshots unexpected (%d): %s %s", code, out.String(), errBuf.String())
 	}
-	// Mismatched external key pin must make doctor and openContext fail loudly.
+	// Mismatched external key pin: doctor --json reports structured FAIL (exit 2) while status fails closed (exit 1).
 	t.Setenv("DEADBOLT_TRUSTED_KEY_ID", "0000000000000000")
 	out.Reset()
 	errBuf.Reset()
-	if code := run([]string{"doctor", "--repo", repo}, nil, &out, &errBuf); code == 0 {
-		t.Fatalf("expected doctor failure on mismatched DEADBOLT_TRUSTED_KEY_ID, got: %s", out.String())
+	if code := run([]string{"doctor", "--repo", repo, "--json"}, nil, &out, &errBuf); code != 2 || !strings.Contains(out.String(), `"healthy":false`) || !strings.Contains(out.String(), `"name":"keyring","status":"FAIL"`) {
+		t.Fatalf("expected doctor --json exit 2 with keyring FAIL, got (%d): %s %s", code, out.String(), errBuf.String())
+	}
+	out.Reset()
+	errBuf.Reset()
+	if code := run([]string{"status", "--repo", repo}, nil, &out, &errBuf); code != 1 {
+		t.Fatalf("expected status exit 1 on mismatched DEADBOLT_TRUSTED_KEY_ID, got (%d): %s %s", code, out.String(), errBuf.String())
 	}
 }

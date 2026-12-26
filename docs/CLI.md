@@ -12,7 +12,7 @@ All commands run offline except `remote-check --fetch`, use zero third-party Go 
 |---|---|
 | `deadbolt init [--mode enforce\|audit]` | Create vault, Ed25519 keyring, ledger, and `deadbolt.json` (in that order so failed init leaves no stray policy). |
 | `deadbolt status [--json]` | One-glance summary of policy mode, ledger, snapshots, seals, and remote baselines (exits `0` on read success). |
-| `deadbolt doctor [--json]` | Run all 6 health checks: keyring perms/pin, strict policy schema, ledger+anchor, deep vault SHA-256, seals, and remote signatures. |
+| `deadbolt doctor [--json]` | Run all 6 health checks: keyring perms/pin (POSIX `0600` check skipped on Windows), strict policy, ledger+anchor, deep vault SHA-256, seals, and remote signatures. Emits structured JSON `FAIL` (exit `2`) even on mismatched `DEADBOLT_TRUSTED_KEY_ID`. |
 | `deadbolt check --cmd "..." \| --file PATH \| --staged [--raw\|--json\|--sarif]` | Evaluate a shell command, file, or staged git diff against all 33 built-in rules. |
 | `deadbolt hook agent` | Standard `PreToolUse` JSON stdin/stdout hook (`claude` accepted as compatibility alias). |
 | `deadbolt policy list [--pack NAME] [--json]` | Inspect built-in rules by pack. |
@@ -27,7 +27,7 @@ All commands run offline except `remote-check --fetch`, use zero third-party Go 
 | `deadbolt vault-prune --keep N --dry-run\|--yes [--json]` | Safe GC removing older manifests and unreferenced blobs (refuses to run if any snapshot fails deep verify). |
 | `deadbolt seal [--json]` / `deadbolt verify [--json\|--sarif]` | Pin and verify SHA-256 + POSIX mode bits on critical workflows, lockfiles, and hooks. |
 | `deadbolt remote-check [--remote origin] [--fetch] [--json]` | Ancestry check detecting upstream force-pushes / `HISTORY_REWRITE` with ledger anchor protection. |
-| `deadbolt bundle [--out PATH]` / `deadbolt bundle-verify <path>` | Atomic offline `git bundle` export and strict Ed25519 + SHA-256 verification. |
+| `deadbolt bundle [--out PATH] [--encrypt] [--passphrase-file PATH]` / `deadbolt bundle-verify <path>` / `deadbolt bundle-decrypt --out <path> [--passphrase-file PATH] <enc-path>` | Atomic offline `git bundle` export, optional `DEADBOLT-ENC-V1` encryption (AES-256-GCM + PBKDF2-HMAC-SHA256 600k iter, passphrase via `DEADBOLT_BACKUP_PASSPHRASE` or `--passphrase-file`), and strict Ed25519 + SHA-256 verification before writing plaintext. |
 | `deadbolt audit [--limit N] [--decision DENY]` / `deadbolt ledger-verify` | Query and verify `flock`/`LockFileEx`-serialized, hash-chained, Ed25519-signed `ledger.jsonl` + `ledger.head`. |
 | `deadbolt anchor export --out PATH` / `deadbolt anchor verify <path>` | Export and verify an off-vault signed monotonic ledger head checkpoint. |
 | `deadbolt install [--scope repo\|user] [--git-hooks] [--dry-run]` | Non-destructive hook merge (`.bak` backup) and linked-worktree-aware git hook chaining. |

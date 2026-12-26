@@ -71,9 +71,15 @@ test("live command tester, incident drawer, and all sections work", async ({ pag
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog", { name: "Entry inspector" })).toBeHidden();
 
-  // Navigate to Snapshots.
+  // Navigate to Snapshots, run deep verify and checkpoint diff.
   await page.getByRole("tab", { name: "Snapshots" }).click();
   await expect(page.getByRole("heading", { name: "Vault snapshots" })).toBeVisible();
+  await page.getByRole("button", { name: "Deep verify SHA-256" }).click();
+  await expect(page.locator("#vault-verify-result")).toContainText("Deep verify passed");
+  await page.getByRole("button", { name: "Diff checkpoints" }).click();
+  await expect(page.locator("#vault-diff-result")).toBeVisible();
+  const snapOverflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
+  expect(snapOverflow).toBe(false);
 
   // Navigate to Seals & drift and verify HISTORY_REWRITE alert is visible.
   await page.getByRole("tab", { name: "Seals & drift" }).click();
