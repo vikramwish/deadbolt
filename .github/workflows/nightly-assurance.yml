@@ -1,0 +1,30 @@
+name: Nightly Assurance
+
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  assurance:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+          cache: true
+      - name: Run full fault matrix, race tests, fuzzing, and cross-builds
+        run: ./scripts/fault-matrix.sh
+      - name: Run harness benchmarks
+        run: |
+          mkdir -p reports
+          go test -bench=. -benchmem -benchtime=200ms ./internal/harness | tee reports/nightly-bench.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nightly-assurance-benchmarks
+          path: reports/nightly-bench.txt
+          retention-days: 30
