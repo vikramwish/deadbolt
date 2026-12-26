@@ -30,7 +30,7 @@ jobs:
           GOOS=windows GOARCH=amd64 go build -o /dev/null ./cmd/deadbolt
       - run: go build -o deadbolt ./cmd/deadbolt
       - run: ./deadbolt export-html --demo --out site/index.html
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: deadbolt-demo-site
           path: site/
@@ -55,7 +55,7 @@ jobs:
         run: npx playwright install --with-deps chromium
       - working-directory: e2e
         run: npx playwright test
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: playwright-report
