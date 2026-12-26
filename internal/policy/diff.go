@@ -32,6 +32,7 @@ var (
 		regexp.MustCompile(`(?i)permissions\s*:\s*write-all`),
 		regexp.MustCompile(`\|\|\s*true\b`),
 		regexp.MustCompile(`\bexit\s+0\b`),
+		regexp.MustCompile(`(?i)-run\s+['"]?\^\$['"]?`),
 	}
 	secretWritePatterns = []*regexp.Regexp{
 		regexp.MustCompile(`gh[pousr]_[A-Za-z0-9]{20,}`),
@@ -77,10 +78,10 @@ func (e *Engine) EvaluateEdit(filePath, oldContent, newContent string) Result {
 		consider(e.applyRule("quality.test-skip", "newly added skipped or trivial test detected in "+norm, norm))
 	}
 
-	// Bulk assertion deletion inside test files.
+	// Bulk assertion deletion inside test files (AST/token-aware for Go tests).
 	if isTestFile(norm) && oldContent != "" {
-		oldCount := len(assertionPattern.FindAllString(oldContent, -1))
-		newCount := len(assertionPattern.FindAllString(newContent, -1))
+		oldCount := countAssertions(norm, oldContent)
+		newCount := countAssertions(norm, newContent)
 		if oldCount >= 3 && newCount*2 < oldCount {
 			consider(e.applyRule("quality.assertions-removed", "more than 50% of assertions were removed in "+norm, norm))
 		}
