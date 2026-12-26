@@ -1,0 +1,33 @@
+# Binaries and build artifacts
+/deadbolt
+/bin/
+/dist/
+/site/
+*.exe
+*.bundle
+*.manifest.json
+
+# Deadbolt local runtime state (never commit private keys or vaults)
+.deadbolt/
+*.key
+*.pem
+
+# Secrets & environment
+.env
+.env.*
+!.env.example
+
+# Node / Playwright E2E
+node_modules/
+e2e/node_modules/
+e2e/test-results/
+e2e/playwright-report/
+playwright-report/
+test-results/
+
+# OS / Editor
+.DS_Store
+.idea/
+.vscode/
+*.bak
+*.swp

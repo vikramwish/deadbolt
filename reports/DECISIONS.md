@@ -1,0 +1,25 @@
+# Decisions Log — Deadbolt
+
+## D1: Original name `Deadbolt`
+- **What**: Named the tool and repo `deadbolt` (`github.com/vikramwish/deadbolt`).
+- **Why**: Short, mechanical security metaphor, not a clone of existing tools (`dcg`, `omamori`, `witness`), unused on `vikramwish`.
+- **Rejected**: `anticlaude` (workspace folder name — too vendor-narrow and sounds antagonistic rather than engineering-grade), `witness` (clashes with TestifySec Witness).
+
+## D2: Go stdlib-only core (zero third-party runtime dependencies)
+- **What**: Core CLI, parser, policy engine, crypto (`crypto/ed25519`, `crypto/sha256`), detached vault, git-bundle verifier, and embedded HTTP forensics workbench written in pure Go with zero external `require` lines in `go.mod`.
+- **Why**: An anti-sabotage tool should have the smallest possible trusted computing base—no `node_modules` or PyPI supply-chain surface to hijack. Single static binary also launches in ~2–5 ms for Claude Code `PreToolUse` hooks (vs ~50–80 ms on Node/Python). Adds a Go security/DevOps project to the portfolio alongside existing Rust/Python/TS repos.
+- **Rejected**: TypeScript CLI (heavier supply chain, slower hook cold start), Rust (slower iteration and build time for embedded web workbench + regex/JSON ergonomics; Go compiles in <1s and cross-compiles trivially).
+
+## D3: Content-addressed detached vault instead of shadow git index
+- **What**: Store snapshots as SHA-256 content-addressed blobs and Ed25519-signed manifests under `$DEADBOLT_HOME/vault/<repo-id>/` outside the repo, completely independent of `.git/`.
+- **Why**: Survives `rm -rf .git`, corrupted indexes, and non-git directories. Supports instant dry-run diffs and pre-restore safety checkpoints. Git history is separately backed up via `deadbolt bundle`.
+- **Rejected**: Shadow `.git` object store inside repo (destroyed if `.git/` is wiped).
+
+## D4: Hardware Security Vault light theme, zero external CDN assets
+- **What**: Built the embedded workbench UI and standalone static demo using matte aluminum `#ECEEF1`, plate `#F7F8FA`, anodized ink `#161B22`, hairline borders, vermilion/emerald/amber/cobalt semantic accents, and offline system font stacks.
+- **Why**: Follows `claude-design-bridge` Part C fallback rules and `frontend-design` cliché calibration. Zero external network requests ensures an anti-sabotage tool never phones home or leaks metadata.
+- **Rejected**: Google Fonts CDN, dark neon-green hacker aesthetic, purple-gradient SaaS cards.
+
+## D5: MIT License, private-first repo visibility
+- **What**: MIT license. Create `vikramwish/deadbolt` as `PRIVATE` until CI is green, secret scan is clean, and README + screenshots are complete; then flip to `PUBLIC` and enable GitHub Pages for the static demo.
+- **Why**: Follows `AGENTS.md` autonomy dials and hard floor.
