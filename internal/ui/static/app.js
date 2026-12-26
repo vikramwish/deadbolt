@@ -207,11 +207,17 @@
     const detail = document.getElementById("topbar-chain-detail");
     const alert = document.getElementById("tamper-alert");
 
+    const snapIssues = st.snapshot_issues || [];
     if (rep.valid) {
       dot.classList.remove("bad");
       label.textContent = "Hash chain intact";
       detail.textContent = rep.count + " signed entries verified";
-      alert.hidden = true;
+      if (snapIssues.length > 0) {
+        alert.hidden = false;
+        alert.textContent = "Vault alert: " + snapIssues.length + " corrupted or incomplete snapshot(s): " + snapIssues[0];
+      } else {
+        alert.hidden = true;
+      }
     } else {
       dot.classList.add("bad");
       label.textContent = "Chain broken at #" + rep.brokenSeq;
@@ -381,6 +387,7 @@
     const rep = chainVerification();
     const deniedCount = entries.filter((e) => e.decision === "DENY").length;
     const driftCount = (st.remotes || []).filter((r) => r.status === "HISTORY_REWRITE").length;
+    const snapIssues = st.snapshot_issues || [];
     const sealTotal = st.seal ? st.seal.total : 0;
     const sealVerified = st.seal ? st.seal.verified : 0;
 
@@ -397,8 +404,8 @@
       ]),
       el("div", { class: "readout-cell" }, [
         el("span", { class: "readout-label", text: "Vault checkpoints" }),
-        el("span", { class: "readout-value tone-info", text: String((st.snapshots || []).length) }),
-        el("span", { class: "readout-sub", text: "detached from .git" }),
+        el("span", { class: "readout-value " + (snapIssues.length > 0 ? "tone-bad" : "tone-info"), text: String((st.snapshots || []).length) }),
+        el("span", { class: "readout-sub", text: snapIssues.length > 0 ? snapIssues.length + " issue(s) detected" : "detached from .git" }),
       ]),
       el("div", { class: "readout-cell" }, [
         el("span", { class: "readout-label", text: "Integrity seals" }),
@@ -538,9 +545,23 @@
 
   function renderSnapshots() {
     const snaps = app.state.snapshots || [];
+    const snapIssues = app.state.snapshot_issues || [];
+    const issuePanel = snapIssues.length > 0
+      ? el("section", { class: "panel", role: "alert" }, [
+          el("div", { class: "panel-head" }, el("h2", { class: "panel-title tone-bad", text: "Corrupted or incomplete snapshots (" + snapIssues.length + ")" })),
+          el("div", { class: "row-list" }, snapIssues.map((msg) =>
+            el("div", { class: "row-item" }, [
+              el("div", { class: "row-item-main" }, el("div", { class: "row-item-sub mono", text: msg })),
+              el("span", { class: "badge badge-FAIL", text: "ISSUE" }),
+            ])
+          )),
+        ])
+      : null;
+
     if (snaps.length === 0) {
       return el("div", { style: "display:flex;flex-direction:column;gap:18px" }, [
         el("div", { class: "page-head" }, el("h1", { text: "Vault snapshots" })),
+        issuePanel,
         el("section", { class: "panel" }, el("div", { class: "empty-state", text: "No detached snapshots yet. Run `deadbolt snapshot --reason \"before refactor\"`." })),
       ]);
     }
@@ -594,6 +615,7 @@
           el("p", { text: "Content-addressed blobs stored outside the repository so even deleting .git leaves checkpoints intact. Every real restore takes a safety snapshot first." }),
         ]),
       ]),
+      issuePanel,
       el("div", { class: "split-grid" }, [list, detail]),
     ]);
   }
