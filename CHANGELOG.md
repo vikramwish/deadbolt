@@ -2,6 +2,14 @@
 
 All notable changes to Deadbolt are documented in this file.
 
+## v0.6.0 (2026-12-26)
+### Kernel Sandboxing, Egress Control & Off-Host Witness Verification
+- Added `deadbolt sandbox` (`internal/sandbox/sandbox.go`, `cmd/deadbolt/sandbox.go`) supporting macOS Seatbelt (`sandbox-exec` SBPL `(deny default)` with canonicalized symlink paths and live XNU EPERM tests), Linux bubblewrap (`--unshare-all --cap-drop ALL --unshare-net --ro-bind`), Docker/Podman (`--read-only --cap-drop ALL --security-opt no-new-privileges --network none`), and hardened VM spec output (`deadbolt-ephemeral-vm-spec/v1`).
+- Added loopback default-deny egress audit proxy (`internal/proxy/proxy.go`, `cmd/deadbolt/proxy.go`) and `deadbolt sandbox --proxy-allow host1,host2` (kernel-enforced proxy-only TCP on macOS Seatbelt; blocks plaintext credential leaks; logs HTTPS `CONNECT` metadata without silent TLS MITM).
+- Added `deadbolt witness verify` / `deadbolt backup-verify` (`cmd/deadbolt/witness.go`) verifying `BACKUP_MANIFEST.json` signatures + every artifact SHA-256, external `ledger.anchor.json`, and `DEADBOLT_TRUSTED_KEY_ID` (`--require-pin`).
+- Updated `docs/THREAT_MODEL.md` and `README.md` with honest physical boundaries separating non-root kernel isolation (now mitigated locally) from host root (`uid 0`) compromise and closed-source remote vendor servers.
+- Bumped CLI `version` to `0.6.0`.
+
 ## v0.5.0 (2026-12-26)
 ### Security, Policy & Assurance
 - Added zero-dependency, O(n) comment- and string-aware assertion lexers (`internal/policy/assertions.go`) for **TypeScript/JavaScript** (strips `//`, `/* */`, quotes, and backtick template literals), **Python** (strips `#`, quotes, and triple-quoted docstrings), and **Rust** (strips `//`, nested `/* /* */ */` block comments, raw strings `r#"..."#`, and char literals without consuming lifetimes). Also detects Rust integration test deletions (`tests/*.rs`).

@@ -15,6 +15,9 @@ All commands run offline except `remote-check --fetch`, use zero third-party Go 
 | `deadbolt doctor [--json]` | Run all 6 health checks: keyring perms/pin (POSIX `0600` check skipped on Windows), strict policy, ledger+anchor, deep vault SHA-256, seals, and remote signatures. Emits structured JSON `FAIL` (exit `2`) even on mismatched `DEADBOLT_TRUSTED_KEY_ID`. |
 | `deadbolt check --cmd "..." \| --file PATH \| --staged [--raw\|--json\|--sarif]` | Evaluate a shell command, file, or staged git diff against all 33 built-in rules. |
 | `deadbolt hook agent` | Standard `PreToolUse` JSON stdin/stdout hook (`claude` accepted as compatibility alias). |
+| `deadbolt sandbox [--backend auto\|seatbelt\|bwrap\|docker\|podman\|vm] [--allow-network\|--proxy-allow hosts] [--dry-run] [--json] -- <cmd>` | Execute a command inside kernel/namespace isolation blocking raw syscalls bypassing hooks (`$DEADBOLT_HOME`, keys, `deadbolt.json`, `.git/hooks`, `.git/config`, and network blocked by default; Seatbelt enforces proxy-only TCP). |
+| `deadbolt proxy [--repo DIR] [--allow-host host1,*.domain]` | Loopback default-deny HTTP/HTTPS `CONNECT` egress audit proxy (blocks plaintext secret leaks; logs host/port/bytes without TLS MITM). |
+| `deadbolt witness verify [--repo DIR] [--backup-dir DIR] [--anchor PATH] [--require-pin] [--json]` | Verify local state and `backup-all` sets (`BACKUP_MANIFEST.json` SHA-256 + Ed25519) against off-host pins/anchors (aliased as `deadbolt backup-verify <dir>`). |
 | `deadbolt policy list [--pack NAME] [--json]` | Inspect built-in rules by pack. |
 | `deadbolt policy validate [--repo DIR]` | Strictly validate `deadbolt.json` (rejects unknown fields, invalid globs, negative sizes, unknown rule IDs). |
 | `deadbolt key show [--json]` | Display Ed25519 key fingerprint, public key hex, and `DEADBOLT_TRUSTED_KEY_ID` export line. |
