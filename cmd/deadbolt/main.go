@@ -94,7 +94,7 @@ Usage:
   deadbolt snapshot [--repo DIR] [--reason "..."] [--json]
   deadbolt snapshots [--repo DIR] [--json]
   deadbolt diff [--repo DIR] <snapshot-id> [--json]
-  deadbolt restore [--repo DIR] <snapshot-id> [--dry-run] [--yes] [--json]
+  deadbolt restore [--repo DIR] [--dest DIR] <snapshot-id> [--dry-run] [--yes] [--json]
   deadbolt seal [--repo DIR] [--json]
   deadbolt verify [--repo DIR] [--json]
   deadbolt remote-check [--repo DIR] [--remote origin] [--fetch] [--json]
@@ -161,7 +161,7 @@ func openContext(repoFlag string) (*context, error) {
 		kr:     kr,
 		ledger: ls,
 		vault:  v,
-		engine: policy.New(pol),
+		engine: policy.NewForRepo(pol, repo),
 	}, nil
 }
 
@@ -193,24 +193,43 @@ func cmdInit(args []string, stdout, stderr io.Writer) int {
 	}
 	pol := config.Default(repo)
 	pol.Mode = *mode
+	// Initialize vault, keyring, and ledger BEFORE writing deadbolt.json so a failed
+	// init never leaves a half-initialized policy file claiming success.
+	home, err := config.ResolveHome()
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	kr, err := crypto.LoadOrCreateKeyring(home)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	ls, err := ledger.Open(home, pol.RepoID, kr)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	if _, err := vault.Open(home, pol, kr); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
 	polPath := filepath.Join(repo, config.PolicyFile)
 	if err := config.Save(polPath, pol); err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
-	ctx, err := openContext(repo)
-	if err != nil {
-		fmt.Fprintln(stderr, err)
-		return 1
-	}
-	_, _ = ctx.ledger.Append(ledger.Input{
+	if _, err := ls.Append(ledger.Input{
 		EventType: ledger.EventInstall,
 		Decision:  ledger.DecisionInfo,
 		Tool:      "CLI",
 		Summary:   "Initialized Deadbolt policy and detached vault",
 		Target:    polPath,
-	})
-	fmt.Fprintf(stdout, "Initialized Deadbolt for %s (repo_id=%s, key_id=%s, mode=%s)\n", repo, ctx.pol.RepoID, ctx.kr.KeyID, ctx.pol.Mode)
+	}); err != nil {
+		fmt.Fprintf(stderr, "init failed: audit ledger write error: %v\n", err)
+		return 1
+	}
+	fmt.Fprintf(stdout, "Initialized Deadbolt for %s (repo_id=%s, key_id=%s, mode=%s)\n", repo, pol.RepoID, kr.KeyID, pol.Mode)
 	return 0
 }
 
@@ -262,7 +281,7 @@ func cmdCheck(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 
-	_, _ = ctx.ledger.Append(ledger.Input{
+	if _, err := ctx.ledger.Append(ledger.Input{
 		EventType: ledger.EventDecision,
 		Decision:  res.Decision,
 		Tool:      "CLI",
@@ -270,9 +289,17 @@ func cmdCheck(args []string, stdout, stderr io.Writer) int {
 		Severity:  res.Severity,
 		Summary:   res.Reason,
 		Target:    target,
-	})
+	}); err != nil {
+		fmt.Fprintf(stderr, "Deadbolt audit ledger error: %v\n", err)
+		if res.Decision == policy.DecisionDeny {
+			return 2
+		}
+		return 1
+	}
 	if res.Decision == policy.DecisionDeny && ctx.pol.AutoSnapshotOnDeny {
-		_, _ = ctx.vault.Snapshot(ctx.repo, "auto-snapshot on deny ("+res.RuleID+")")
+		if _, err := ctx.vault.Snapshot(ctx.repo, "auto-snapshot on deny ("+res.RuleID+")"); err != nil {
+			fmt.Fprintf(stderr, "Deadbolt auto-snapshot failed: %v\n", err)
+		}
 	}
 
 	if *asJSON {
@@ -331,7 +358,7 @@ func cmdHook(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if summary == "" {
 		summary = fmt.Sprintf("%s %s allowed", out.Tool, out.Result.Decision)
 	}
-	_, _ = ctx.ledger.Append(ledger.Input{
+	if _, err := ctx.ledger.Append(ledger.Input{
 		EventType: ledger.EventDecision,
 		Decision:  out.Result.Decision,
 		Tool:      out.Tool,
@@ -339,9 +366,18 @@ func cmdHook(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		Severity:  out.Result.Severity,
 		Summary:   summary,
 		Target:    out.Target,
-	})
+	}); err != nil {
+		fmt.Fprintf(stderr, "Deadbolt degraded: audit ledger write failed: %v\n", err)
+		if out.Response.HookSpecificOutput.PermissionDecision == "allow" {
+			out.Response.HookSpecificOutput.PermissionDecision = "ask"
+			out.Response.HookSpecificOutput.PermissionDecisionReason = "Deadbolt degraded: audit ledger write failed: " + err.Error()
+		}
+	}
 	if out.Result.Decision == policy.DecisionDeny && ctx.pol.AutoSnapshotOnDeny {
-		_, _ = ctx.vault.Snapshot(ctx.repo, "auto-snapshot on deny ("+out.Result.RuleID+")")
+		if _, err := ctx.vault.Snapshot(ctx.repo, "auto-snapshot on deny ("+out.Result.RuleID+")"); err != nil {
+			fmt.Fprintf(stderr, "Deadbolt degraded: auto-snapshot failed: %v\n", err)
+			out.Response.HookSpecificOutput.PermissionDecisionReason += " (auto-snapshot failed: " + err.Error() + ")"
+		}
 	}
 	_ = json.NewEncoder(stdout).Encode(out.Response)
 	return 0
@@ -366,14 +402,17 @@ func cmdSnapshot(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
-	_, _ = ctx.ledger.Append(ledger.Input{
+	if _, err := ctx.ledger.Append(ledger.Input{
 		EventType: ledger.EventSnapshot,
 		Decision:  ledger.DecisionInfo,
 		Tool:      "CLI",
 		Summary:   fmt.Sprintf("Captured checkpoint (%d files, %d bytes)", m.FileCount, m.TotalBytes),
 		Target:    m.ID,
 		Detail:    *reason,
-	})
+	}); err != nil {
+		fmt.Fprintf(stderr, "snapshot %s written, but audit ledger append failed: %v\n", m.ID, err)
+		return 1
+	}
 	if *asJSON {
 		_ = json.NewEncoder(stdout).Encode(m)
 		return 0
@@ -395,21 +434,30 @@ func cmdSnapshots(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
-	snaps, err := ctx.vault.List()
+	snaps, issues, err := ctx.vault.ListWithIssues()
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
 	if *asJSON {
-		_ = json.NewEncoder(stdout).Encode(snaps)
+		_ = json.NewEncoder(stdout).Encode(map[string]any{"snapshots": snaps, "issues": issues})
+		if len(issues) > 0 {
+			return 2
+		}
 		return 0
 	}
-	if len(snaps) == 0 {
+	if len(snaps) == 0 && len(issues) == 0 {
 		fmt.Fprintln(stdout, "No snapshots found.")
 		return 0
 	}
 	for _, s := range snaps {
 		fmt.Fprintf(stdout, "%s  %s  %d files  %s\n", s.ID, s.CreatedAt[:19], s.FileCount, s.Reason)
+	}
+	for _, iss := range issues {
+		fmt.Fprintf(stderr, "CORRUPT_SNAPSHOT %s\n", iss)
+	}
+	if len(issues) > 0 {
+		return 2
 	}
 	return 0
 }
@@ -457,6 +505,7 @@ func cmdRestore(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("restore", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	repoFlag := fs.String("repo", "", "repository directory")
+	destFlag := fs.String("dest", "", "optional fresh destination directory (preserves live workspace)")
 	dryRun := fs.Bool("dry-run", false, "preview files without writing")
 	yes := fs.Bool("yes", false, "confirm writing files back to workspace")
 	asJSON := fs.Bool("json", false, "JSON output")
@@ -464,7 +513,7 @@ func cmdRestore(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	if fs.NArg() < 1 {
-		fmt.Fprintln(stderr, "usage: deadbolt restore [--dry-run|--yes] <snapshot-id>")
+		fmt.Fprintln(stderr, "usage: deadbolt restore [--repo DIR] [--dest DIR] [--dry-run|--yes] <snapshot-id>")
 		return 1
 	}
 	if !*dryRun && !*yes {
@@ -476,20 +525,28 @@ func cmdRestore(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
-	res, err := ctx.vault.Restore(ctx.repo, fs.Arg(0), *dryRun)
+	var res vault.RestoreResult
+	if *destFlag != "" {
+		res, err = ctx.vault.RestoreTo(*destFlag, fs.Arg(0), *dryRun)
+	} else {
+		res, err = ctx.vault.Restore(ctx.repo, fs.Arg(0), *dryRun)
+	}
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
 	if !*dryRun {
-		_, _ = ctx.ledger.Append(ledger.Input{
+		if _, lerr := ctx.ledger.Append(ledger.Input{
 			EventType: ledger.EventRestore,
 			Decision:  ledger.DecisionInfo,
 			Tool:      "CLI",
 			Summary:   fmt.Sprintf("Restored %d files from %s", len(res.Restored), res.SnapshotID),
 			Target:    res.SnapshotID,
 			Detail:    "pre-restore safety snapshot: " + res.PreRestoreSnapshotID,
-		})
+		}); lerr != nil {
+			fmt.Fprintf(stderr, "restore applied, but audit ledger append failed: %v\n", lerr)
+			return 1
+		}
 	}
 	if *asJSON {
 		_ = json.NewEncoder(stdout).Encode(res)
@@ -520,13 +577,16 @@ func cmdSeal(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
-	_, _ = ctx.ledger.Append(ledger.Input{
+	if _, err := ctx.ledger.Append(ledger.Input{
 		EventType: ledger.EventSeal,
 		Decision:  ledger.DecisionInfo,
 		Tool:      "CLI",
 		Summary:   fmt.Sprintf("Signed integrity seal for %d critical files", len(m.Files)),
 		Target:    m.ManifestHash[:12],
-	})
+	}); err != nil {
+		fmt.Fprintf(stderr, "seal written, but audit ledger append failed: %v\n", err)
+		return 1
+	}
 	if *asJSON {
 		_ = json.NewEncoder(stdout).Encode(m)
 		return 0
@@ -562,13 +622,20 @@ func cmdVerify(args []string, stdout, stderr io.Writer) int {
 			sum = fmt.Sprintf("Seal check failed (%d modified, %d missing, %d added)", len(rep.Modified), len(rep.Missing), len(rep.Added))
 		}
 	}
-	_, _ = ctx.ledger.Append(ledger.Input{EventType: ledger.EventVerify, Decision: dec, Tool: "CLI", Summary: sum})
+	if _, err := ctx.ledger.Append(ledger.Input{EventType: ledger.EventVerify, Decision: dec, Tool: "CLI", Summary: sum}); err != nil {
+		fmt.Fprintf(stderr, "audit ledger append failed: %v\n", err)
+		return 1
+	}
 	if *asJSON {
 		_ = json.NewEncoder(stdout).Encode(rep)
 	} else {
 		fmt.Fprintln(stdout, sum)
 		for _, m := range rep.Modified {
-			fmt.Fprintf(stdout, "  MODIFIED %s (expected %s, got %s)\n", m.Path, m.Expected[:12], m.Actual[:12])
+			if m.ExpectedMode != 0 || m.ActualMode != 0 {
+				fmt.Fprintf(stdout, "  MODIFIED %s (mode %04o -> %04o, sha %s -> %s)\n", m.Path, m.ExpectedMode, m.ActualMode, m.Expected[:12], m.Actual[:12])
+			} else {
+				fmt.Fprintf(stdout, "  MODIFIED %s (expected %s, got %s)\n", m.Path, m.Expected[:12], m.Actual[:12])
+			}
 		}
 		for _, p := range rep.Missing {
 			fmt.Fprintf(stdout, "  MISSING  %s\n", p)
@@ -598,7 +665,18 @@ func cmdRemoteCheck(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
-	rep, err := integrity.CheckRemote(ctx.home, ctx.repo, ctx.pol, ctx.kr, *remote, *fetch)
+	// Check ledger anchor before permitting initial baseline pin (prevents silent baseline reset).
+	hadAnchor := false
+	if brCmd := exec.Command("git", "rev-parse", "--abbrev-ref", "HEAD"); true {
+		brCmd.Dir = ctx.repo
+		if bo, berr := brCmd.Output(); berr == nil {
+			br := strings.TrimSpace(string(bo))
+			if br != "" && br != "HEAD" {
+				hadAnchor, _ = ctx.ledger.HasEvent(ledger.EventDrift, *remote+"/"+br)
+			}
+		}
+	}
+	rep, err := integrity.CheckRemoteWithAnchor(ctx.home, ctx.repo, ctx.pol, ctx.kr, *remote, *fetch, hadAnchor)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
@@ -609,14 +687,17 @@ func cmdRemoteCheck(args []string, stdout, stderr io.Writer) int {
 	} else if rep.Status == integrity.RemoteRecorded {
 		dec = ledger.DecisionInfo
 	}
-	_, _ = ctx.ledger.Append(ledger.Input{
+	if _, err := ctx.ledger.Append(ledger.Input{
 		EventType: ledger.EventDrift,
 		Decision:  dec,
 		Tool:      "CLI",
 		RuleID:    "upstream." + strings.ToLower(rep.Status),
 		Summary:   rep.Detail,
 		Target:    rep.Remote + "/" + rep.Branch,
-	})
+	}); err != nil {
+		fmt.Fprintf(stderr, "audit ledger append failed: %v\n", err)
+		return 1
+	}
 	if *asJSON {
 		_ = json.NewEncoder(stdout).Encode(rep)
 	} else {
@@ -651,13 +732,16 @@ func cmdBundle(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
-	_, _ = ctx.ledger.Append(ledger.Input{
+	if _, err := ctx.ledger.Append(ledger.Input{
 		EventType: ledger.EventBundle,
 		Decision:  ledger.DecisionInfo,
 		Tool:      "CLI",
 		Summary:   fmt.Sprintf("Exported signed offline git bundle (%d bytes)", m.SizeBytes),
 		Target:    target,
-	})
+	}); err != nil {
+		fmt.Fprintf(stderr, "bundle written, but audit ledger append failed: %v\n", err)
+		return 1
+	}
 	if *asJSON {
 		_ = json.NewEncoder(stdout).Encode(m)
 		return 0
@@ -682,9 +766,9 @@ func cmdBundleVerify(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
-	kr, err := crypto.LoadOrCreateKeyring(home)
+	kr, err := crypto.LoadKeyring(home)
 	if err != nil {
-		fmt.Fprintln(stderr, err)
+		fmt.Fprintf(stderr, "cannot verify bundle signature without existing keyring: %v\n", err)
 		return 1
 	}
 	ok, reason, err := integrity.VerifyBundle(fs.Arg(0), kr)

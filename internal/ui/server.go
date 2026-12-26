@@ -192,16 +192,35 @@ func LoadLiveState(home, repoRoot string) (demo.WorkbenchState, error) {
 	if err != nil {
 		return demo.WorkbenchState{}, err
 	}
-	snaps, err := v.List()
+	snaps, snapIssues, err := v.ListWithIssues()
 	if err != nil {
 		return demo.WorkbenchState{}, err
 	}
 
 	var sealRep *integrity.SealReport
 	sealFiles := []demo.SealFileView{}
-	if manifest, _ := integrity.LoadSeal(home, pol.RepoID); manifest != nil {
+	manifest, merr := integrity.LoadSeal(home, pol.RepoID)
+	if merr != nil {
+		sealRep = &integrity.SealReport{
+			Valid:     false,
+			CheckedAt: time.Now().UTC().Format(time.RFC3339),
+			Modified:  []integrity.ModifiedFile{},
+			Missing:   []string{},
+			Added:     []string{},
+			Reason:    fmt.Sprintf("seal manifest unreadable: %v", merr),
+		}
+	} else if manifest != nil {
 		rep, rerr := integrity.VerifySeal(home, absRoot, pol, kr)
-		if rerr == nil {
+		if rerr != nil {
+			sealRep = &integrity.SealReport{
+				Valid:     false,
+				CheckedAt: time.Now().UTC().Format(time.RFC3339),
+				Modified:  []integrity.ModifiedFile{},
+				Missing:   []string{},
+				Added:     []string{},
+				Reason:    fmt.Sprintf("seal verification error: %v", rerr),
+			}
+		} else {
 			sealRep = &rep
 			modMap := map[string]integrity.ModifiedFile{}
 			for _, m := range rep.Modified {
@@ -229,18 +248,39 @@ func LoadLiveState(home, repoRoot string) (demo.WorkbenchState, error) {
 	}
 
 	remotes := []integrity.RemoteReport{}
-	if recs, _ := integrity.LoadRemoteRecords(home, pol.RepoID); len(recs) > 0 {
+	recs, rerr := integrity.LoadRemoteRecords(home, pol.RepoID)
+	if rerr != nil {
+		remotes = append(remotes, integrity.RemoteReport{
+			Remote:    "remotes.json",
+			Branch:    "all",
+			Status:    integrity.RemoteHistoryRewrite,
+			CheckedAt: time.Now().UTC().Format(time.RFC3339),
+			Detail:    fmt.Sprintf("remote baseline file unreadable: %v", rerr),
+		})
+	} else {
 		for _, rec := range recs {
+			status := integrity.RemoteRecorded
+			detail := "pinned signed head baseline (signature verified; run remote-check to compare against tracking ref)"
+			if !integrity.VerifyRemoteRecord(rec, kr) {
+				status = integrity.RemoteHistoryRewrite
+				detail = "stored remote baseline key_id or Ed25519 signature invalid (vault tampered)"
+			}
 			remotes = append(remotes, integrity.RemoteReport{
 				Remote:      strings.Split(rec.Ref, "/")[0],
 				Branch:      strings.TrimPrefix(rec.Ref, strings.Split(rec.Ref, "/")[0]+"/"),
-				Status:      integrity.RemoteOK,
+				Status:      status,
 				PreviousSHA: rec.CommitSHA,
 				CurrentSHA:  rec.CommitSHA,
 				CheckedAt:   rec.RecordedAt,
-				Detail:      "pinned signed head baseline",
+				Detail:      detail,
 			})
 		}
+	}
+
+	// Surface corrupted/missing-blob snapshots in ledger_verify if otherwise intact.
+	if len(snapIssues) > 0 && verifyRep.Valid {
+		verifyRep.Valid = false
+		verifyRep.Reason = fmt.Sprintf("%d corrupted or incomplete snapshot(s): %s", len(snapIssues), snapIssues[0])
 	}
 
 	hookJSON, _ := json.MarshalIndent(map[string]any{"hooks": hooks.BuildAgentSettingsSnippet("deadbolt")}, "", "  ")
@@ -301,11 +341,14 @@ func (s *Server) handleCheck(w http.ResponseWriter, r *http.Request) {
 	}
 	pol := config.Default(s.opts.RepoRoot)
 	if !s.opts.DemoMode && s.opts.RepoRoot != "" {
-		if loaded, err := config.Load(filepath.Join(s.opts.RepoRoot, config.PolicyFile), s.opts.RepoRoot); err == nil {
-			pol = loaded
+		loaded, err := config.Load(filepath.Join(s.opts.RepoRoot, config.PolicyFile), s.opts.RepoRoot)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "policy load failed: " + err.Error()})
+			return
 		}
+		pol = loaded
 	}
-	eng := policy.New(pol)
+	eng := policy.NewForRepo(pol, s.opts.RepoRoot)
 	var res policy.Result
 	if req.FilePath != "" {
 		res = eng.EvaluateEdit(req.FilePath, req.OldContent, req.NewContent)
