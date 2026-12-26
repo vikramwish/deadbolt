@@ -9,13 +9,22 @@ import (
 )
 
 func countAssertions(norm, text string) int {
-	if strings.HasSuffix(strings.ToLower(norm), "_test.go") {
+	lower := strings.ToLower(norm)
+	switch {
+	case strings.HasSuffix(lower, "_test.go"):
 		if n, ok := countGoAssertionsAST(text); ok {
 			return n
 		}
 		return countGoAssertionsTokens(text)
+	case isJSOrTSFile(lower):
+		return countJSAssertions(text)
+	case strings.HasSuffix(lower, ".py"):
+		return countPythonAssertions(text)
+	case strings.HasSuffix(lower, ".rs"):
+		return countRustAssertions(text)
+	default:
+		return len(assertionPattern.FindAllString(text, -1))
 	}
-	return len(assertionPattern.FindAllString(text, -1))
 }
 
 func countGoAssertionsAST(src string) (int, bool) {
