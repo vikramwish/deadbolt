@@ -17,6 +17,7 @@ import (
 	"github.com/vikramwish/deadbolt/internal/integrity"
 	"github.com/vikramwish/deadbolt/internal/ledger"
 	"github.com/vikramwish/deadbolt/internal/policy"
+	"github.com/vikramwish/deadbolt/internal/sarif"
 	"github.com/vikramwish/deadbolt/internal/ui"
 	"github.com/vikramwish/deadbolt/internal/vault"
 )
@@ -71,6 +72,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return cmdAudit(rest, stdout, stderr)
 	case "ledger-verify":
 		return cmdLedgerVerify(rest, stdout, stderr)
+	case "anchor":
+		return cmdAnchor(rest, stdout, stderr)
 	case "install":
 		return cmdInstall(rest, stdout, stderr)
 	case "ui":
@@ -89,19 +92,21 @@ func printUsage(w io.Writer) {
 
 Usage:
   deadbolt init [--repo DIR] [--mode enforce|audit]
-  deadbolt check [--repo DIR] [--cmd "..."] [--file PATH] [--staged] [--raw] [--json]
+  deadbolt check [--repo DIR] [--cmd "..."] [--file PATH] [--staged] [--raw] [--json] [--sarif]
   deadbolt hook agent [--repo DIR]
   deadbolt snapshot [--repo DIR] [--reason "..."] [--json]
-  deadbolt snapshots [--repo DIR] [--json]
+  deadbolt snapshots [--repo DIR] [--deep] [--json]
   deadbolt diff [--repo DIR] <snapshot-id> [--json]
   deadbolt restore [--repo DIR] [--dest DIR] <snapshot-id> [--dry-run] [--yes] [--json]
   deadbolt seal [--repo DIR] [--json]
-  deadbolt verify [--repo DIR] [--json]
+  deadbolt verify [--repo DIR] [--json] [--sarif]
   deadbolt remote-check [--repo DIR] [--remote origin] [--fetch] [--json]
   deadbolt bundle [--repo DIR] [--out PATH] [--json]
   deadbolt bundle-verify <bundle-path> [--json]
   deadbolt audit [--repo DIR] [--limit N] [--decision DENY] [--json]
   deadbolt ledger-verify [--repo DIR] [--json]
+  deadbolt anchor export [--repo DIR] --out PATH
+  deadbolt anchor verify [--repo DIR] <anchor-path> [--json]
   deadbolt install [--repo DIR] [--scope repo|user] [--git-hooks] [--dry-run] [--json]
   deadbolt ui [--repo DIR] [--port 0] [--demo]
   deadbolt export-html [--repo DIR] [--demo] [--out site/index.html]
@@ -242,6 +247,7 @@ func cmdCheck(args []string, stdout, stderr io.Writer) int {
 	staged := fs.Bool("staged", false, "evaluate git diff --cached")
 	raw := fs.Bool("raw", false, "exit 2 on deny with reason on stderr")
 	asJSON := fs.Bool("json", false, "print JSON output")
+	asSarif := fs.Bool("sarif", false, "print SARIF 2.1.0 output")
 	if err := fs.Parse(args); err != nil {
 		return 1
 	}
@@ -302,7 +308,28 @@ func cmdCheck(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 
-	if *asJSON {
+	if *asSarif {
+		var rules []sarif.Rule
+		var results []sarif.Result
+		if res.RuleID != "" && res.Decision != policy.DecisionAllow {
+			level := "warning"
+			if res.Decision == policy.DecisionDeny {
+				level = "error"
+			}
+			rules = []sarif.Rule{{ID: res.RuleID, ShortDescription: sarif.Message{Text: res.Reason}}}
+			r := sarif.Result{RuleID: res.RuleID, Level: level, Message: sarif.Message{Text: res.Reason}}
+			if *filePath != "" {
+				r.Locations = []sarif.Location{{PhysicalLocation: sarif.PhysicalLocation{ArtifactLocation: sarif.ArtifactLocation{URI: filepath.ToSlash(*filePath)}}}}
+			}
+			results = []sarif.Result{r}
+		}
+		b, err := sarif.NewReport(version, rules, results).MarshalPretty()
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		_, _ = stdout.Write(b)
+	} else if *asJSON {
 		_ = json.NewEncoder(stdout).Encode(res)
 	} else if *raw {
 		if res.Decision == policy.DecisionDeny {
@@ -600,6 +627,7 @@ func cmdVerify(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	repoFlag := fs.String("repo", "", "repository directory")
 	asJSON := fs.Bool("json", false, "JSON output")
+	asSarif := fs.Bool("sarif", false, "SARIF 2.1.0 output")
 	if err := fs.Parse(args); err != nil {
 		return 1
 	}
@@ -626,7 +654,51 @@ func cmdVerify(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "audit ledger append failed: %v\n", err)
 		return 1
 	}
-	if *asJSON {
+	if *asSarif {
+		var results []sarif.Result
+		rules := []sarif.Rule{
+			{ID: "seal.modified", ShortDescription: sarif.Message{Text: "Sealed file content or mode modified"}},
+			{ID: "seal.missing", ShortDescription: sarif.Message{Text: "Sealed file missing"}},
+			{ID: "seal.added", ShortDescription: sarif.Message{Text: "Unexpected file added in sealed glob"}},
+		}
+		for _, m := range rep.Modified {
+			msg := fmt.Sprintf("sealed file %s modified (sha %s -> %s)", m.Path, m.Expected, m.Actual)
+			if m.ExpectedMode != 0 || m.ActualMode != 0 {
+				msg = fmt.Sprintf("sealed file %s modified (mode %04o -> %04o)", m.Path, m.ExpectedMode, m.ActualMode)
+			}
+			results = append(results, sarif.Result{
+				RuleID:    "seal.modified",
+				Level:     "error",
+				Message:   sarif.Message{Text: msg},
+				Locations: []sarif.Location{{PhysicalLocation: sarif.PhysicalLocation{ArtifactLocation: sarif.ArtifactLocation{URI: m.Path}}}},
+			})
+		}
+		for _, p := range rep.Missing {
+			results = append(results, sarif.Result{
+				RuleID:    "seal.missing",
+				Level:     "error",
+				Message:   sarif.Message{Text: "sealed file missing: " + p},
+				Locations: []sarif.Location{{PhysicalLocation: sarif.PhysicalLocation{ArtifactLocation: sarif.ArtifactLocation{URI: p}}}},
+			})
+		}
+		for _, p := range rep.Added {
+			results = append(results, sarif.Result{
+				RuleID:    "seal.added",
+				Level:     "warning",
+				Message:   sarif.Message{Text: "unexpected file added in sealed glob: " + p},
+				Locations: []sarif.Location{{PhysicalLocation: sarif.PhysicalLocation{ArtifactLocation: sarif.ArtifactLocation{URI: p}}}},
+			})
+		}
+		if !rep.Valid && len(results) == 0 && rep.Reason != "" {
+			results = append(results, sarif.Result{RuleID: "seal.invalid", Level: "error", Message: sarif.Message{Text: rep.Reason}})
+		}
+		b, err := sarif.NewReport(version, rules, results).MarshalPretty()
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		_, _ = stdout.Write(b)
+	} else if *asJSON {
 		_ = json.NewEncoder(stdout).Encode(rep)
 	} else {
 		fmt.Fprintln(stdout, sum)
@@ -857,6 +929,77 @@ func cmdLedgerVerify(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	return 0
+}
+
+func cmdAnchor(args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 {
+		fmt.Fprintln(stderr, "usage: deadbolt anchor export --out PATH | verify <anchor-path>")
+		return 1
+	}
+	sub := args[0]
+	rest := args[1:]
+	switch sub {
+	case "export":
+		fs := flag.NewFlagSet("anchor export", flag.ContinueOnError)
+		fs.SetOutput(stderr)
+		repoFlag := fs.String("repo", "", "repository directory")
+		outPath := fs.String("out", "", "output anchor JSON path")
+		if err := fs.Parse(rest); err != nil {
+			return 1
+		}
+		if *outPath == "" {
+			fmt.Fprintln(stderr, "specify --out PATH")
+			return 1
+		}
+		ctx, err := openContext(*repoFlag)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		a, err := ctx.ledger.ExportAnchor(*outPath)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		fmt.Fprintf(stdout, "Exported anchor (seq=%d, head=%s) to %s\n", a.Seq, a.HeadHash[:16], *outPath)
+		return 0
+	case "verify":
+		fs := flag.NewFlagSet("anchor verify", flag.ContinueOnError)
+		fs.SetOutput(stderr)
+		repoFlag := fs.String("repo", "", "repository directory")
+		asJSON := fs.Bool("json", false, "JSON output")
+		if err := fs.Parse(rest); err != nil {
+			return 1
+		}
+		if fs.NArg() < 1 {
+			fmt.Fprintln(stderr, "usage: deadbolt anchor verify [--repo DIR] <anchor-path>")
+			return 1
+		}
+		ctx, err := openContext(*repoFlag)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		rep, err := ctx.ledger.VerifyAnchorFile(fs.Arg(0))
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		if *asJSON {
+			_ = json.NewEncoder(stdout).Encode(rep)
+		} else if rep.Valid {
+			fmt.Fprintf(stdout, "ANCHOR_INTACT: %d entries verified against anchor\n", rep.Count)
+		} else {
+			fmt.Fprintf(stdout, "ANCHOR_MISMATCH at seq %d: %s\n", rep.BrokenSeq, rep.Reason)
+		}
+		if !rep.Valid {
+			return 2
+		}
+		return 0
+	default:
+		fmt.Fprintf(stderr, "unknown anchor subcommand %q (expected export or verify)\n", sub)
+		return 1
+	}
 }
 
 func cmdInstall(args []string, stdout, stderr io.Writer) int {
