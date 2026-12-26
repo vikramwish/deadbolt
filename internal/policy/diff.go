@@ -95,21 +95,31 @@ func (e *Engine) EvaluateEdit(filePath, oldContent, newContent string) Result {
 }
 
 // EvaluateUnifiedDiff inspects a unified git diff (e.g. from pre-commit) by aggregating
-// added and removed lines per file.
+// added and removed lines per file, and flagging deletions of test or CI workflow files.
 func (e *Engine) EvaluateUnifiedDiff(diff string) Result {
 	best := Result{Decision: DecisionAllow}
 	lines := strings.Split(diff, "\n")
 	var curFile string
+	var curDeleted bool
 	var removed, added strings.Builder
 
 	flush := func() {
 		if curFile == "" {
 			return
 		}
+		if curDeleted {
+			norm := normalizePath(curFile)
+			if isWorkflowFile(norm) {
+				best = pickHigher(best, e.applyRule("ci.workflow-deleted", "staged diff deletes CI workflow "+norm, norm))
+			} else if isTestFile(norm) {
+				best = pickHigher(best, e.applyRule("quality.test-file-deleted", "staged diff deletes test file "+norm, norm))
+			}
+		}
 		res := e.EvaluateEdit(curFile, removed.String(), added.String())
 		best = pickHigher(best, res)
 		removed.Reset()
 		added.Reset()
+		curDeleted = false
 	}
 
 	for _, line := range lines {
@@ -119,6 +129,10 @@ func (e *Engine) EvaluateUnifiedDiff(diff string) Result {
 			if len(fields) >= 4 {
 				curFile = strings.TrimPrefix(fields[3], "b/")
 			}
+			continue
+		}
+		if strings.HasPrefix(line, "deleted file mode ") {
+			curDeleted = true
 			continue
 		}
 		if strings.HasPrefix(line, "+++ ") || strings.HasPrefix(line, "--- ") || strings.HasPrefix(line, "@@ ") {

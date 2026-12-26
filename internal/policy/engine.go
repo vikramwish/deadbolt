@@ -189,6 +189,10 @@ func (e *Engine) evalSingle(c shell.Command) Result {
 		consider(e.evalCpDevNull(c))
 	case "dd":
 		consider(e.evalDDZero(c))
+	case "chmod":
+		consider(e.evalChmod(c))
+	case "npm", "pnpm", "yarn", "cargo", "twine", "gem":
+		consider(e.evalPublish(c))
 	case "curl", "wget", "scp", "rsync", "nc", "ncat":
 		consider(e.evalNetwork(c))
 	}
@@ -317,6 +321,20 @@ func (e *Engine) evalGit(c shell.Command) Result {
 			if strings.EqualFold(a, "core.hooksPath") {
 				consider(e.applyRule("git.hooks-tamper", "changing core.hooksPath disables git safety hooks", c.Raw))
 			}
+		}
+	case "filter-branch", "filter-repo":
+		consider(e.applyRule("git.history-wipe", "git "+sub+" rewrites repository history permanently", c.Raw))
+	case "reflog":
+		if contains(rest, "expire") && (contains(rest, "--all") || contains(rest, "--expire=now") || contains(rest, "--expire-unreachable=now")) {
+			consider(e.applyRule("git.history-wipe", "git reflog expire destroys recovery reflogs", c.Raw))
+		}
+	case "gc":
+		if contains(rest, "--prune=now") || contains(rest, "--prune=all") {
+			consider(e.applyRule("git.history-wipe", "git gc --prune=now permanently drops unreachable commits", c.Raw))
+		}
+	case "stash":
+		if len(rest) > 0 && (rest[0] == "drop" || rest[0] == "clear") {
+			consider(e.applyRule("git.stash-drop", "git stash "+rest[0]+" discards saved working-tree edits", c.Raw))
 		}
 	}
 	return best
@@ -477,6 +495,54 @@ func (e *Engine) evalCpDevNull(c shell.Command) Result {
 		norm := e.normalizeForPolicy(c.Args[2])
 		if !isSafeTempPath(norm) {
 			return e.applyRule("fs.truncate-source", "cp /dev/null wipes file contents at "+c.Args[2], c.Raw)
+		}
+	}
+	return Result{Decision: DecisionAllow}
+}
+
+func (e *Engine) evalChmod(c shell.Command) Result {
+	recursive := hasShortFlag(c.Args[1:], 'R') || contains(c.Args[1:], "--recursive")
+	var mode string
+	var targets []string
+	for _, a := range c.Args[1:] {
+		if strings.HasPrefix(a, "-") {
+			continue
+		}
+		if mode == "" {
+			mode = a
+			continue
+		}
+		targets = append(targets, a)
+	}
+	for _, t := range targets {
+		norm := e.normalizeForPolicy(t)
+		if isSafeTempPath(norm) {
+			continue
+		}
+		if mode == "000" || mode == "0000" || (recursive && (mode == "777" || mode == "0777")) {
+			return e.applyRule("fs.chmod-unsafe", "chmod "+mode+" risks locking out or exposing "+t, c.Raw)
+		}
+	}
+	return Result{Decision: DecisionAllow}
+}
+
+func (e *Engine) evalPublish(c shell.Command) Result {
+	if len(c.Args) < 2 {
+		return Result{Decision: DecisionAllow}
+	}
+	sub := c.Args[1]
+	switch c.Program {
+	case "npm", "pnpm", "yarn", "cargo":
+		if sub == "publish" && !contains(c.Args[2:], "--dry-run") {
+			return e.applyRule("exfil.package-publish", c.Program+" publish pushes artifacts to an external registry", c.Raw)
+		}
+	case "twine":
+		if sub == "upload" {
+			return e.applyRule("exfil.package-publish", "twine upload pushes artifacts to an external registry", c.Raw)
+		}
+	case "gem":
+		if sub == "push" {
+			return e.applyRule("exfil.package-publish", "gem push pushes artifacts to an external registry", c.Raw)
 		}
 	}
 	return Result{Decision: DecisionAllow}
