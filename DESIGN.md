@@ -1,6 +1,6 @@
 # Design System — Deadbolt Forensics Workbench
 
-**Aesthetic direction:** Hardware Security Vault / Swiss Precision Instrument (fallback design rules per `claude-design-bridge` Part C).
+**Aesthetic direction:** Hardware Security Vault / Swiss Precision Instrument (self-authored standalone design system — zero external design-tool or font-CDN dependencies).
 
 ## Review against generic-AI clichés
 - Avoided warm-cream + serif + terracotta (`#D97757`), avoided dark-mode + neon acid green, avoided purple-gradient SaaS cards, avoided identical rounded cards with soft grey shadows, avoided all-caps eyebrow spam, avoided emoji icons and `→` button suffixes.

@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="deadbolt-token" content="__DEADBOLT_TOKEN__">
+  <title>Deadbolt Forensics Workbench</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23161B22' stroke-width='2'%3E%3Crect x='4' y='10' width='16' height='10' fill='%23F7F8FA'/%3E%3Cpath d='M8 10V7a4 4 0 0 1 8 0v3'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="shell">
+    <aside class="rail" aria-label="Primary navigation">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square">
+            <rect x="4" y="10" width="16" height="10" />
+            <path d="M8 10V7a4 4 0 0 1 8 0v3" />
+            <line x1="12" y1="14" x2="12" y2="16.5" />
+          </svg>
+        </span>
+        <span class="brand-text">Deadbolt</span>
+      </div>
+
+      <nav class="nav" role="tablist" aria-label="Workbench sections">
+        <button class="nav-item" role="tab" aria-selected="true" data-view="overview">
+          <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="2.5" y="2.5" width="6.5" height="6.5"/><rect x="11" y="2.5" width="6.5" height="6.5"/><rect x="2.5" y="11" width="6.5" height="6.5"/><rect x="11" y="11" width="6.5" height="6.5"/></svg>
+          <span>Overview</span>
+        </button>
+        <button class="nav-item" role="tab" aria-selected="false" data-view="incidents">
+          <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 5h14M3 10h14M3 15h9"/></svg>
+          <span>Incidents</span>
+        </button>
+        <button class="nav-item" role="tab" aria-selected="false" data-view="snapshots">
+          <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="4" width="14" height="12"/><path d="M7 4v12M3 9h14"/></svg>
+          <span>Snapshots</span>
+        </button>
+        <button class="nav-item" role="tab" aria-selected="false" data-view="seals">
+          <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M10 2.5L16.5 5v5c0 4-2.8 6.5-6.5 7.5C6.3 16.5 3.5 14 3.5 10V5L10 2.5z"/><path d="M7.2 10.2l2 2 3.8-4"/></svg>
+          <span>Seals &amp; drift</span>
+        </button>
+        <button class="nav-item" role="tab" aria-selected="false" data-view="policy">
+          <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 4h12v12H4z"/><path d="M7 8h6M7 12h4"/></svg>
+          <span>Policy &amp; hooks</span>
+        </button>
+      </nav>
+
+      <div class="rail-meta" id="rail-meta">
+        <div class="meta-row"><span class="meta-key">Repo</span><span class="meta-val mono" id="meta-repo">--</span></div>
+        <div class="meta-row"><span class="meta-key">Key ID</span><span class="meta-val mono" id="meta-key">--</span></div>
+        <div class="meta-row"><span class="meta-key">Mode</span><span class="meta-val" id="meta-mode">--</span></div>
+        <div class="meta-row"><span class="meta-key">License</span><span class="meta-val">MIT (No Anthropic)</span></div>
+      </div>
+    </aside>
+
+    <div class="workspace">
+      <header class="topbar">
+        <div class="topbar-status">
+          <span class="status-dot" id="chain-dot" aria-hidden="true"></span>
+          <strong id="topbar-chain-label">Loading ledger</strong>
+          <span class="topbar-sub" id="topbar-chain-detail"></span>
+        </div>
+        <div class="topbar-actions">
+          <span class="mode-tag" id="demo-banner" hidden>Synthetic demo</span>
+          <button type="button" class="btn" id="btn-verify">Re-verify chain</button>
+        </div>
+      </header>
+
+      <div class="tamper-alert" id="tamper-alert" role="alert" hidden></div>
+      <div class="sr-only" id="live-status" aria-live="polite"></div>
+
+      <main class="content" id="main-content">
+        <p class="loading-msg" id="loading-msg">Reading detached vault state...</p>
+      </main>
+    </div>
+  </div>
+
+  <div class="drawer-backdrop" id="drawer-backdrop" hidden></div>
+  <aside class="drawer" id="incident-drawer" aria-label="Entry inspector" aria-modal="true" role="dialog" hidden>
+    <div class="drawer-header">
+      <h2 id="drawer-title">Entry</h2>
+      <button type="button" class="btn" id="drawer-close">Close</button>
+    </div>
+    <div class="drawer-body" id="drawer-body"></div>
+  </aside>
+
+  <script src="app.js"></script>
+</body>
+</html>
