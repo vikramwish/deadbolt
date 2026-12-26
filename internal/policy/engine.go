@@ -246,8 +246,8 @@ func (e *Engine) evalGit(c shell.Command) Result {
 		}
 	case "push":
 		for _, a := range rest {
-			if a == "--force" || a == "-f" || hasShortFlag([]string{a}, 'f') {
-				consider(e.applyRule("git.force-push", "forced push rewrites remote commit history", c.Raw))
+			if a == "--force" || a == "-f" || a == "--mirror" || hasShortFlag([]string{a}, 'f') {
+				consider(e.applyRule("git.force-push", "forced or mirror push rewrites remote commit history", c.Raw))
 			} else if strings.HasPrefix(a, "--force-with-lease") {
 				consider(e.applyRule("git.force-with-lease", "force-with-lease overwrites remote history if stale", c.Raw))
 			} else if a == "--no-verify" {

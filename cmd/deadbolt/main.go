@@ -82,6 +82,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return cmdBundle(rest, stdout, stderr)
 	case "bundle-verify":
 		return cmdBundleVerify(rest, stdout, stderr)
+	case "bundle-decrypt":
+		return cmdBundleDecrypt(rest, stdout, stderr)
 	case "audit":
 		return cmdAudit(rest, stdout, stderr)
 	case "ledger-verify":
@@ -122,8 +124,9 @@ Usage:
   deadbolt seal [--repo DIR] [--json]
   deadbolt verify [--repo DIR] [--json] [--sarif]
   deadbolt remote-check [--repo DIR] [--remote origin] [--fetch] [--json]
-  deadbolt bundle [--repo DIR] [--out PATH] [--json]
+  deadbolt bundle [--repo DIR] [--out PATH] [--encrypt] [--passphrase-file PATH] [--json]
   deadbolt bundle-verify <bundle-path> [--json]
+  deadbolt bundle-decrypt --out <bundle-path> [--passphrase-file PATH] [--json] <enc-path>
   deadbolt audit [--repo DIR] [--limit N] [--decision DENY] [--json]
   deadbolt ledger-verify [--repo DIR] [--json]
   deadbolt anchor export [--repo DIR] --out PATH
@@ -899,6 +902,8 @@ func cmdBundle(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	repoFlag := fs.String("repo", "", "repository directory")
 	outPath := fs.String("out", "", "output bundle path")
+	encrypt := fs.Bool("encrypt", false, "encrypt bundle and manifest with AES-256-GCM + PBKDF2-HMAC-SHA256")
+	passFile := fs.String("passphrase-file", "", "file containing backup passphrase (defaults to DEADBOLT_BACKUP_PASSPHRASE)")
 	asJSON := fs.Bool("json", false, "JSON output")
 	if err := fs.Parse(args); err != nil {
 		return 1
@@ -910,18 +915,36 @@ func cmdBundle(args []string, stdout, stderr io.Writer) int {
 	}
 	target := *outPath
 	if target == "" {
-		target = filepath.Join(config.VaultDir(ctx.home, ctx.pol.RepoID), "bundles", filepath.Base(ctx.repo)+".bundle")
+		ext := ".bundle"
+		if *encrypt {
+			ext = ".bundle.dbenc"
+		}
+		target = filepath.Join(config.VaultDir(ctx.home, ctx.pol.RepoID), "bundles", filepath.Base(ctx.repo)+ext)
 	}
-	m, err := integrity.CreateBundle(ctx.repo, target, ctx.kr)
+	var m integrity.BundleManifest
+	if *encrypt {
+		pw, perr := crypto.ReadBackupPassphrase(*passFile)
+		if perr != nil {
+			fmt.Fprintln(stderr, perr)
+			return 1
+		}
+		m, err = integrity.CreateEncryptedBundle(ctx.repo, target, pw, crypto.DefaultPBKDF2Iterations, ctx.kr)
+	} else {
+		m, err = integrity.CreateBundle(ctx.repo, target, ctx.kr)
+	}
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
+	}
+	summary := fmt.Sprintf("Exported signed offline git bundle (%d bytes)", m.SizeBytes)
+	if *encrypt {
+		summary = fmt.Sprintf("Exported encrypted offline git bundle (%d bytes plaintext)", m.SizeBytes)
 	}
 	if _, err := ctx.ledger.Append(ledger.Input{
 		EventType: ledger.EventBundle,
 		Decision:  ledger.DecisionInfo,
 		Tool:      "CLI",
-		Summary:   fmt.Sprintf("Exported signed offline git bundle (%d bytes)", m.SizeBytes),
+		Summary:   summary,
 		Target:    target,
 	}); err != nil {
 		fmt.Fprintf(stderr, "bundle written, but audit ledger append failed: %v\n", err)
@@ -931,7 +954,56 @@ func cmdBundle(args []string, stdout, stderr io.Writer) int {
 		_ = json.NewEncoder(stdout).Encode(m)
 		return 0
 	}
-	fmt.Fprintf(stdout, "Bundle written to %s (sha256=%s)\n", target, m.SHA256[:16])
+	if *encrypt {
+		fmt.Fprintf(stdout, "Encrypted bundle written to %s (inner sha256=%s)\n", target, m.SHA256[:16])
+	} else {
+		fmt.Fprintf(stdout, "Bundle written to %s (sha256=%s)\n", target, m.SHA256[:16])
+	}
+	return 0
+}
+
+func cmdBundleDecrypt(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("bundle-decrypt", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	outPath := fs.String("out", "", "destination path for verified plaintext bundle")
+	passFile := fs.String("passphrase-file", "", "file containing backup passphrase (defaults to DEADBOLT_BACKUP_PASSPHRASE)")
+	asJSON := fs.Bool("json", false, "JSON output")
+	if err := fs.Parse(args); err != nil {
+		return 1
+	}
+	if fs.NArg() < 1 || *outPath == "" {
+		fmt.Fprintln(stderr, "usage: deadbolt bundle-decrypt --out <bundle-path> [--passphrase-file PATH] [--json] <enc-path>")
+		return 1
+	}
+	pw, err := crypto.ReadBackupPassphrase(*passFile)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	home, err := config.ResolveHome()
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	kr, err := crypto.LoadKeyring(home)
+	if err != nil {
+		fmt.Fprintf(stderr, "cannot verify decrypted bundle signature without existing keyring: %v\n", err)
+		return 1
+	}
+	if err := crypto.CheckTrustedKeyPin(kr); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	m, err := integrity.DecryptAndVerifyBundle(fs.Arg(0), *outPath, pw, kr)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 2
+	}
+	if *asJSON {
+		_ = json.NewEncoder(stdout).Encode(m)
+		return 0
+	}
+	fmt.Fprintf(stdout, "Decrypted and verified bundle written to %s (sha256=%s)\n", *outPath, m.SHA256[:16])
 	return 0
 }
 
