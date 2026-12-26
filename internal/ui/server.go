@@ -99,6 +99,7 @@ func NewServer(opts ServerOptions) (*Server, error) {
 	mux.HandleFunc("/api/ledger/verify", s.handleLedgerVerify)
 	mux.HandleFunc("/api/vault/verify", s.handleVaultVerify)
 	mux.HandleFunc("/api/vault/diff", s.handleVaultDiff)
+	mux.HandleFunc("/api/vault/restore-preview", s.handleVaultRestorePreview)
 	mux.HandleFunc("/api/snapshot/", s.handleSnapshotDetail)
 
 	s.httpSrv = &http.Server{
@@ -541,6 +542,80 @@ func diffManifests(from, to vault.Manifest) vault.SnapshotPairDiff {
 	sort.Strings(out.Modified)
 	sort.Strings(out.Deleted)
 	return out
+}
+
+func (s *Server) handleVaultRestorePreview(w http.ResponseWriter, r *http.Request) {
+	if !s.validHost(r.Host) || !s.validToken(r) {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var req struct {
+		SnapshotID string `json:"snapshot_id"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8<<10)).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
+		return
+	}
+	if !validSnapshotID(req.SnapshotID) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid snapshot id"})
+		return
+	}
+	if s.opts.DemoMode {
+		st := demo.BuildState()
+		for _, sn := range st.Snapshots {
+			if sn.ID == req.SnapshotID {
+				restored := []string{}
+				for i, f := range sn.Files {
+					if i < 2 {
+						restored = append(restored, f.Path)
+					}
+				}
+				writeJSON(w, http.StatusOK, vault.RestoreResult{
+					SnapshotID: sn.ID,
+					DryRun:     true,
+					Restored:   restored,
+					Unchanged:  len(sn.Files) - len(restored),
+				})
+				return
+			}
+		}
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "snapshot not found"})
+		return
+	}
+	absRoot, err := filepath.Abs(s.opts.RepoRoot)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	pol, err := config.Load(filepath.Join(absRoot, config.PolicyFile), absRoot)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	kr, err := crypto.LoadOrCreateKeyring(s.opts.Home)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	if err := crypto.CheckTrustedKeyPin(kr); err != nil {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": err.Error()})
+		return
+	}
+	v, err := vault.Open(s.opts.Home, pol, kr)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	res, err := v.Restore(absRoot, req.SnapshotID, true)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
 }
 
 func (s *Server) handleSnapshotDetail(w http.ResponseWriter, r *http.Request) {

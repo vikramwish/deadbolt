@@ -78,6 +78,8 @@ test("live command tester, incident drawer, and all sections work", async ({ pag
   await expect(page.locator("#vault-verify-result")).toContainText("Deep verify passed");
   await page.getByRole("button", { name: "Diff checkpoints" }).click();
   await expect(page.locator("#vault-diff-result")).toBeVisible();
+  await page.getByRole("button", { name: "Preview restore (dry-run)" }).click();
+  await expect(page.locator("#restore-preview-result")).toContainText("Dry-run plan:");
   const snapOverflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
   expect(snapOverflow).toBe(false);
 
