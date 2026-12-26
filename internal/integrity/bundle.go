@@ -84,7 +84,7 @@ func VerifyBundle(bundlePath string, kr *crypto.Keyring) (bool, string, error) {
 	}
 	actual := crypto.SHA256Hex(data)
 	if actual != m.SHA256 {
-		return false, fmt.Sprintf("bundle SHA-256 mismatch (expected %s, got %s)", m.SHA256[:12], actual[:12]), nil
+		return false, fmt.Sprintf("bundle SHA-256 mismatch (expected %s, got %s)", shortDigest(m.SHA256), shortDigest(actual)), nil
 	}
 	if kr != nil && m.KeyID == kr.KeyID && !kr.VerifyHex(m.BundleFile+":"+m.SHA256+":"+m.HeadSHA, m.Signature) {
 		return false, "bundle manifest Ed25519 signature invalid", nil
@@ -94,4 +94,11 @@ func VerifyBundle(bundlePath string, kr *crypto.Keyring) (bool, string, error) {
 		return false, fmt.Sprintf("git bundle verify failed: %s", string(out)), nil
 	}
 	return true, "bundle SHA-256, signature, and git objects verified", nil
+}
+
+func shortDigest(s string) string {
+	if len(s) > 12 {
+		return s[:12]
+	}
+	return s
 }

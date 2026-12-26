@@ -192,6 +192,15 @@ func TestBundleCreateAndVerify(t *testing.T) {
 	if ok || !strings.Contains(reason, "SHA-256") {
 		t.Fatalf("expected SHA-256 mismatch failure, got ok=%v reason=%q", ok, reason)
 	}
+
+	// Malformed short SHA-256 in manifest must fail cleanly without slice-bounds panic.
+	if err := os.WriteFile(out+".manifest.json", []byte(`{"bundle_file":"backup.bundle","sha256":"abc"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ok, reason, err = integrity.VerifyBundle(out, kr)
+	if err != nil || ok || !strings.Contains(reason, "SHA-256") {
+		t.Fatalf("expected clean mismatch on short manifest SHA, got ok=%v reason=%q err=%v", ok, reason, err)
+	}
 }
 
 func runGit(t *testing.T, dir string, args ...string) {
