@@ -79,10 +79,23 @@ type VerifyReport struct {
 
 // Store manages append-only writes and verification of a repository ledger.
 type Store struct {
-	path     string
-	lockPath string
-	repoID   string
-	keyring  *crypto.Keyring
+	path       string
+	lockPath   string
+	anchorPath string
+	repoID     string
+	keyring    *crypto.Keyring
+}
+
+// HeadAnchor is a signed monotonic checkpoint of the ledger's highest observed sequence
+// and head hash, stored separately from ledger.jsonl (and exportable off-vault) to detect
+// full deletion or rollback truncation.
+type HeadAnchor struct {
+	RepoID     string `json:"repo_id"`
+	Seq        int    `json:"seq"`
+	HeadHash   string `json:"head_hash"`
+	RecordedAt string `json:"recorded_at"`
+	KeyID      string `json:"key_id"`
+	Signature  string `json:"signature"`
 }
 
 var pathLocks sync.Map
@@ -99,10 +112,11 @@ func Open(home, repoID string, kr *crypto.Keyring) (*Store, error) {
 		return nil, fmt.Errorf("create vault dir: %w", err)
 	}
 	return &Store{
-		path:     filepath.Join(dir, "ledger.jsonl"),
-		lockPath: filepath.Join(dir, "ledger.lock"),
-		repoID:   repoID,
-		keyring:  kr,
+		path:       filepath.Join(dir, "ledger.jsonl"),
+		lockPath:   filepath.Join(dir, "ledger.lock"),
+		anchorPath: filepath.Join(dir, "ledger.head"),
+		repoID:     repoID,
+		keyring:    kr,
 	}, nil
 }
 
@@ -242,9 +256,120 @@ func (s *Store) AppendBatch(inputs []Input) ([]Entry, error) {
 		if err := f.Close(); err != nil {
 			return fmt.Errorf("close ledger: %w", err)
 		}
+		last := out[len(out)-1]
+		if err := s.writeAnchorUnlocked(last.Seq, last.EntryHash); err != nil {
+			return fmt.Errorf("update ledger head anchor: %w", err)
+		}
 		return nil
 	})
 	return out, err
+}
+
+func (s *Store) anchorMessage(a HeadAnchor) string {
+	return fmt.Sprintf("deadbolt-anchor:%s:%d:%s", a.RepoID, a.Seq, a.HeadHash)
+}
+
+func (s *Store) writeAnchorUnlocked(seq int, headHash string) error {
+	a := HeadAnchor{
+		RepoID:     s.repoID,
+		Seq:        seq,
+		HeadHash:   headHash,
+		RecordedAt: time.Now().UTC().Format(time.RFC3339Nano),
+		KeyID:      s.keyring.KeyID,
+	}
+	a.Signature = s.keyring.SignHex(s.anchorMessage(a))
+	raw, err := json.Marshal(a)
+	if err != nil {
+		return err
+	}
+	return crypto.WriteFileAtomic(s.anchorPath, append(raw, '\n'), 0o600)
+}
+
+// ExportAnchor writes a signed copy of the current verified ledger head anchor to outPath.
+func (s *Store) ExportAnchor(outPath string) (HeadAnchor, error) {
+	rep, err := s.Verify()
+	if err != nil {
+		return HeadAnchor{}, err
+	}
+	if !rep.Valid {
+		return HeadAnchor{}, fmt.Errorf("refusing to export anchor from invalid ledger (broken seq %d: %s)", rep.BrokenSeq, rep.Reason)
+	}
+	a := HeadAnchor{
+		RepoID:     s.repoID,
+		Seq:        rep.Count,
+		HeadHash:   rep.HeadHash,
+		RecordedAt: time.Now().UTC().Format(time.RFC3339Nano),
+		KeyID:      s.keyring.KeyID,
+	}
+	a.Signature = s.keyring.SignHex(s.anchorMessage(a))
+	raw, err := json.MarshalIndent(a, "", "  ")
+	if err != nil {
+		return HeadAnchor{}, err
+	}
+	if err := crypto.WriteFileAtomic(outPath, append(raw, '\n'), 0o644); err != nil {
+		return HeadAnchor{}, err
+	}
+	return a, nil
+}
+
+// VerifyAnchorFile verifies a ledger against an external signed HeadAnchor JSON file,
+// detecting deletion, truncation/rollback, and head-hash divergence.
+func (s *Store) VerifyAnchorFile(anchorPath string) (VerifyReport, error) {
+	raw, err := os.ReadFile(anchorPath)
+	if err != nil {
+		return VerifyReport{}, fmt.Errorf("read anchor %s: %w", anchorPath, err)
+	}
+	var a HeadAnchor
+	if err := json.Unmarshal(raw, &a); err != nil {
+		return VerifyReport{}, fmt.Errorf("parse anchor %s: %w", anchorPath, err)
+	}
+	if a.RepoID != s.repoID {
+		return VerifyReport{Valid: false, BrokenSeq: a.Seq, Reason: fmt.Sprintf("anchor repo_id mismatch: got %q want %q", a.RepoID, s.repoID)}, nil
+	}
+	if s.keyring == nil || a.KeyID != s.keyring.KeyID || !s.keyring.VerifyHex(s.anchorMessage(a), a.Signature) {
+		return VerifyReport{Valid: false, BrokenSeq: a.Seq, Reason: "anchor key_id or Ed25519 signature invalid"}, nil
+	}
+	rep, err := s.Verify()
+	if err != nil {
+		return VerifyReport{}, err
+	}
+	if !rep.Valid {
+		return rep, nil
+	}
+	if rep.Count < a.Seq {
+		return VerifyReport{
+			Valid:     false,
+			Count:     rep.Count,
+			HeadHash:  rep.HeadHash,
+			BrokenSeq: rep.Count + 1,
+			Reason:    fmt.Sprintf("ledger rollback detected: anchor expects seq >= %d, ledger only has %d", a.Seq, rep.Count),
+		}, nil
+	}
+	if rep.Count == a.Seq && rep.HeadHash != a.HeadHash {
+		return VerifyReport{
+			Valid:     false,
+			Count:     rep.Count,
+			HeadHash:  rep.HeadHash,
+			BrokenSeq: a.Seq,
+			Reason:    fmt.Sprintf("ledger head hash diverges from anchor at seq %d", a.Seq),
+		}, nil
+	}
+	if rep.Count > a.Seq {
+		entries, rerr := s.Read()
+		if rerr != nil {
+			return VerifyReport{}, rerr
+		}
+		if a.Seq > 0 && entries[a.Seq-1].EntryHash != a.HeadHash {
+			return VerifyReport{
+				Valid:     false,
+				Count:     rep.Count,
+				HeadHash:  rep.HeadHash,
+				BrokenSeq: a.Seq,
+				Reason:    fmt.Sprintf("ledger history forked before anchor seq %d", a.Seq),
+			}, nil
+		}
+	}
+	return rep, nil
 }
 
 // readTailFromFile reads only the last non-empty JSONL line using a 4 KB stack buffer
@@ -412,6 +537,16 @@ func (s *Store) Verify() (VerifyReport, error) {
 		f, err := os.Open(s.path)
 		if err != nil {
 			if os.IsNotExist(err) {
+				if aerr := s.checkLocalAnchorUnlocked(0, GenesisHash); aerr != nil {
+					report = VerifyReport{
+						Valid:     false,
+						Count:     0,
+						HeadHash:  GenesisHash,
+						BrokenSeq: 1,
+						Reason:    aerr.Error(),
+					}
+					return nil
+				}
 				report = VerifyReport{Valid: true, Count: 0, HeadHash: GenesisHash}
 				return nil
 			}
@@ -463,6 +598,16 @@ func (s *Store) Verify() (VerifyReport, error) {
 				return nil
 			}
 		}
+		if aerr := s.checkLocalAnchorUnlocked(expectedSeq-1, prevHash); aerr != nil {
+			report = VerifyReport{
+				Valid:     false,
+				Count:     expectedSeq - 1,
+				HeadHash:  prevHash,
+				BrokenSeq: expectedSeq,
+				Reason:    aerr.Error(),
+			}
+			return nil
+		}
 		report = VerifyReport{
 			Valid:    true,
 			Count:    expectedSeq - 1,
@@ -471,6 +616,33 @@ func (s *Store) Verify() (VerifyReport, error) {
 		return nil
 	})
 	return report, err
+}
+
+func (s *Store) checkLocalAnchorUnlocked(count int, headHash string) error {
+	raw, err := os.ReadFile(s.anchorPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return fmt.Errorf("read local head anchor: %w", err)
+	}
+	var a HeadAnchor
+	if err := json.Unmarshal(raw, &a); err != nil {
+		return fmt.Errorf("corrupt local head anchor: %w", err)
+	}
+	if a.RepoID != s.repoID {
+		return fmt.Errorf("local head anchor repo_id mismatch: got %q want %q", a.RepoID, s.repoID)
+	}
+	if s.keyring != nil && (a.KeyID != s.keyring.KeyID || !s.keyring.VerifyHex(s.anchorMessage(a), a.Signature)) {
+		return fmt.Errorf("local head anchor key_id or signature invalid (vault tampered)")
+	}
+	if count < a.Seq {
+		return fmt.Errorf("ledger rollback or deletion detected: local anchor expects seq >= %d, ledger has %d", a.Seq, count)
+	}
+	if count == a.Seq && headHash != a.HeadHash {
+		return fmt.Errorf("ledger head hash diverges from local anchor at seq %d", a.Seq)
+	}
+	return nil
 }
 
 func verifySingleEntry(e Entry, expectedSeq int, prevHash, wantRepoID string, kr *crypto.Keyring) *VerifyReport {
