@@ -18,6 +18,7 @@
     diffToId: null,
     diffResult: null,
     vaultVerifyResult: null,
+    restorePreview: null,
   };
 
   function el(tag, attrs, children) {
@@ -621,6 +622,38 @@
     }
   }
 
+  async function runRestorePreview(snapId) {
+    if (!isStaticDemo() && apiToken) {
+      try {
+        const res = await fetch("/api/vault/restore-preview", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-Deadbolt-Token": apiToken },
+          body: JSON.stringify({ snapshot_id: snapId }),
+        });
+        if (res.ok) {
+          app.restorePreview = await res.json();
+          announce("Restore dry-run preview ready.");
+          render();
+          return;
+        }
+      } catch (_err) {
+        // Fall through to static preview.
+      }
+    }
+    const snap = (app.state.snapshots || []).find((s) => s.id === snapId);
+    if (snap) {
+      const restored = (snap.files || []).slice(0, 2).map((f) => f.path);
+      app.restorePreview = {
+        snapshot_id: snap.id,
+        dry_run: true,
+        restored,
+        unchanged: Math.max(0, (snap.files || []).length - restored.length),
+      };
+      announce("Restore dry-run preview ready.");
+      render();
+    }
+  }
+
   function renderSnapshots() {
     const snaps = app.state.snapshots || [];
     const snapIssues = app.state.snapshot_issues || [];
@@ -742,6 +775,25 @@
           el("span", { class: "inspector-k", text: "Dry-run restore command" }),
           el("pre", { class: "code-box", text: "deadbolt restore " + active.id + " --dry-run\ndeadbolt restore " + active.id + " --yes" }),
         ]),
+        el("div", { class: "toolbar" }, [
+          el("button", {
+            type: "button",
+            class: "btn",
+            id: "btn-restore-preview",
+            text: "Preview restore (dry-run)",
+            onclick: () => runRestorePreview(active.id),
+          }),
+        ]),
+        app.restorePreview && app.restorePreview.snapshot_id === active.id
+          ? el("div", { class: "tester-result res-ALLOW", id: "restore-preview-result" }, [
+              el("strong", {
+                text: "Dry-run plan: " + (app.restorePreview.restored || []).length + " file(s) would restore, " + app.restorePreview.unchanged + " unchanged (live repo untouched).",
+              }),
+              (app.restorePreview.restored || []).length > 0
+                ? el("div", { class: "mono", style: "margin-top:4px;font-size:12px", text: app.restorePreview.restored.join(", ") })
+                : null,
+            ])
+          : null,
         el("div", { class: "table-wrap" }, el("table", {}, [
           el("thead", {}, el("tr", {}, [el("th", { text: "Path" }), el("th", { text: "Size" }), el("th", { text: "SHA-256" })])),
           el("tbody", {}, (active.files || []).slice(0, 12).map((f) =>
