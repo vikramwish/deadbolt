@@ -8,12 +8,15 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/vikramwish/deadbolt/internal/config"
 	"github.com/vikramwish/deadbolt/internal/crypto"
 	"github.com/vikramwish/deadbolt/internal/integrity"
+	"github.com/vikramwish/deadbolt/internal/ledger"
 	"github.com/vikramwish/deadbolt/internal/policy"
+	"github.com/vikramwish/deadbolt/internal/vault"
 )
 
 func cmdStatus(args []string, stdout, stderr io.Writer) int {
@@ -97,7 +100,36 @@ func cmdDoctor(args []string, stdout, stderr io.Writer) int {
 	if err := fs.Parse(args); err != nil {
 		return 1
 	}
-	ctx, err := openContext(*repoFlag)
+	home, err := config.ResolveHome()
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	repo := *repoFlag
+	if repo == "" {
+		repo, err = os.Getwd()
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+	}
+	repo, err = filepath.Abs(repo)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	polPath := filepath.Join(repo, config.PolicyFile)
+	if envPol := os.Getenv("DEADBOLT_POLICY"); envPol != "" {
+		polPath = envPol
+	}
+	pol, err := config.Load(polPath, repo)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	// Load keyring directly so doctor --json reports key-pin mismatches as structured FAIL (exit 2),
+	// while all other commands via openContext continue failing closed with exit 1.
+	kr, err := crypto.LoadOrCreateKeyring(home)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
@@ -112,20 +144,21 @@ func cmdDoctor(args []string, stdout, stderr io.Writer) int {
 		checks = append(checks, doctorCheck{Name: name, Status: status, Detail: detail})
 	}
 
-	// 1. Keyring permissions & optional DEADBOLT_TRUSTED_KEY_ID pin.
-	privPath := filepath.Join(ctx.home, "keys", "ed25519.key")
+	// 1. Keyring permissions (POSIX) & optional DEADBOLT_TRUSTED_KEY_ID pin.
+	privPath := filepath.Join(home, "keys", "ed25519.key")
 	if info, serr := os.Stat(privPath); serr != nil {
 		add("keyring", "FAIL", serr.Error())
-	} else if info.Mode().Perm() != 0o600 {
+	} else if runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
 		add("keyring", "FAIL", fmt.Sprintf("private key perm is %04o (expected 0600)", info.Mode().Perm()))
-	} else if perr := crypto.CheckTrustedKeyPin(ctx.kr); perr != nil {
+	} else if perr := crypto.CheckTrustedKeyPin(kr); perr != nil {
 		add("keyring", "FAIL", perr.Error())
+	} else if runtime.GOOS == "windows" {
+		add("keyring", "PASS", "key_id="+kr.KeyID+" (windows ACL)")
 	} else {
-		add("keyring", "PASS", "key_id="+ctx.kr.KeyID+" (0600)")
+		add("keyring", "PASS", "key_id="+kr.KeyID+" (0600)")
 	}
 
 	// 2. Policy strict validation.
-	polPath := filepath.Join(ctx.repo, config.PolicyFile)
 	if _, serr := os.Stat(polPath); serr == nil {
 		known := make(map[string]bool)
 		for _, r := range policy.Catalog() {
@@ -137,16 +170,18 @@ func cmdDoctor(args []string, stdout, stderr io.Writer) int {
 		} else if len(issues) > 0 {
 			add("policy", "FAIL", strings.Join(issues, "; "))
 		} else {
-			add("policy", "PASS", "valid deadbolt.json (mode="+ctx.pol.Mode+")")
+			add("policy", "PASS", "valid deadbolt.json (mode="+pol.Mode+")")
 		}
 	} else {
 		add("policy", "WARN", "no deadbolt.json; using hardened defaults")
 	}
 
 	// 3. Ledger chain + monotonic head anchor.
-	lrep, lerr := ctx.ledger.Verify()
+	ls, lerr := ledger.Open(home, pol.RepoID, kr)
 	if lerr != nil {
 		add("ledger", "FAIL", lerr.Error())
+	} else if lrep, verr := ls.Verify(); verr != nil {
+		add("ledger", "FAIL", verr.Error())
 	} else if !lrep.Valid {
 		add("ledger", "FAIL", fmt.Sprintf("broken at seq %d: %s", lrep.BrokenSeq, lrep.Reason))
 	} else {
@@ -154,9 +189,11 @@ func cmdDoctor(args []string, stdout, stderr io.Writer) int {
 	}
 
 	// 4. Vault deep integrity.
-	snaps, snapIssues, verr := ctx.vault.ListDeep()
+	v, verr := vault.Open(home, pol, kr)
 	if verr != nil {
 		add("vault", "FAIL", verr.Error())
+	} else if snaps, snapIssues, lerr := v.ListDeep(); lerr != nil {
+		add("vault", "FAIL", lerr.Error())
 	} else if len(snapIssues) > 0 {
 		add("vault", "FAIL", snapIssues[0])
 	} else if len(snaps) == 0 {
@@ -166,7 +203,7 @@ func cmdDoctor(args []string, stdout, stderr io.Writer) int {
 	}
 
 	// 5. Critical file seal.
-	srep, serr := integrity.VerifySeal(ctx.home, ctx.repo, ctx.pol, ctx.kr)
+	srep, serr := integrity.VerifySeal(home, repo, pol, kr)
 	if serr != nil {
 		add("seal", "FAIL", serr.Error())
 	} else if !srep.Valid {
@@ -180,13 +217,13 @@ func cmdDoctor(args []string, stdout, stderr io.Writer) int {
 	}
 
 	// 6. Remote baseline signatures.
-	recs, rerr := integrity.LoadRemoteRecords(ctx.home, ctx.pol.RepoID)
+	recs, rerr := integrity.LoadRemoteRecords(home, pol.RepoID)
 	if rerr != nil {
 		add("remotes", "FAIL", rerr.Error())
 	} else {
 		bad := 0
 		for _, r := range recs {
-			if !integrity.VerifyRemoteRecord(r, ctx.kr) {
+			if !integrity.VerifyRemoteRecord(r, kr) {
 				bad++
 			}
 		}
