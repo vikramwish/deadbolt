@@ -2,6 +2,18 @@
 
 All notable changes to Deadbolt are documented in this file.
 
+## v0.3.0 (2026-12-26)
+### Security & Policy
+- Added 6 new sabotage-detection rules (33 total): `git.history-wipe`, `git.stash-drop`, `exfil.package-publish`, `fs.chmod-unsafe`, `quality.test-file-deleted`, and `ci.workflow-deleted`.
+- Added strict policy schema validator (`internal/config/validate.go`, exposed via `deadbolt policy validate`) rejecting unknown fields, invalid globs, negative sizes, and unknown rule IDs.
+- Added external Ed25519 key-pinning via `DEADBOLT_TRUSTED_KEY_ID` (`internal/crypto/pin.go`), enforced across `openContext`, `init`, `bundle-verify`, and `doctor` to detect full `$DEADBOLT_HOME` or keyring replacement.
+
+### Features & Observability
+- Added `deadbolt doctor` (6 health checks: keyring perms/pin, strict policy, ledger+anchor, deep vault SHA-256, seals, remote baseline signatures).
+- Added `deadbolt status`, `deadbolt key show`, `deadbolt policy list|validate`, and `deadbolt diff-snapshots <from-id> <to-id>`.
+- Separated `snapshot_issues` from `ledger_verify` in `WorkbenchState` (`internal/demo/demo.go`, `internal/ui/server.go`) and rendered vault corruption alerts directly in the workbench topbar, overview readout, and snapshots view so degraded vaults never produce false-healthy views or misattribute faults to the ledger.
+- Added comprehensive [CLI Reference](docs/CLI.md) and [Threat Model](docs/THREAT_MODEL.md) guides and bumped CLI `version` to `0.3.0`.
+
 ## v0.2.0 (2026-12-26)
 ### Security & Correctness
 - Fixed 12 empirically reproduced defects across seal permission checks (`INV-SEAL-MODE`), strict Ed25519 `key_id` enforcement (`INV-KEY-PIN`), cross-repo ledger transplant rejection (`INV-LEDGER-REPO`), fail-loud ledger/snapshot error handling (`INV-LEDGER-WRITE`), truncated blob repair (`INV-BLOB-REPAIR`), pre-validated atomic restores with `--dest DIR` and permission-mode restoration (`INV-VAULT-BLOB`, `INV-RESTORE-EXACT`), ledger-anchored `remote-check` (`INV-REMOTE-ANCHOR`), atomic bundle creation, missing-keyring `bundle-verify`, absolute/parent-relative self-protection (`INV-SELF-PATH`), linked worktree and packed-ref support (`INV-WORKTREE`), and honest UI remote verification (`INV-UI-HONEST`).

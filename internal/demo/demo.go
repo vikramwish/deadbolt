@@ -17,21 +17,22 @@ import (
 
 // WorkbenchState is the complete JSON payload consumed by the embedded UI and static demo.
 type WorkbenchState struct {
-	DemoMode     bool                    `json:"demo_mode"`
-	GeneratedAt  string                  `json:"generated_at"`
-	RepoName     string                  `json:"repo_name"`
-	RepoID       string                  `json:"repo_id"`
-	KeyID        string                  `json:"key_id"`
-	Mode         string                  `json:"mode"`
-	LedgerVerify ledger.VerifyReport     `json:"ledger_verify"`
-	Entries      []ledger.Entry          `json:"entries"`
-	Snapshots    []vault.Manifest        `json:"snapshots"`
-	Seal         *integrity.SealReport   `json:"seal"`
-	SealFiles    []SealFileView          `json:"seal_files"`
-	Remotes      []integrity.RemoteReport `json:"remotes"`
-	Rules        []policy.RuleMeta       `json:"rules"`
-	Policy       config.Policy           `json:"policy"`
-	HookSnippet  string                  `json:"hook_snippet"`
+	DemoMode       bool                     `json:"demo_mode"`
+	GeneratedAt    string                   `json:"generated_at"`
+	RepoName       string                   `json:"repo_name"`
+	RepoID         string                   `json:"repo_id"`
+	KeyID          string                   `json:"key_id"`
+	Mode           string                   `json:"mode"`
+	LedgerVerify   ledger.VerifyReport      `json:"ledger_verify"`
+	Entries        []ledger.Entry           `json:"entries"`
+	Snapshots      []vault.Manifest         `json:"snapshots"`
+	SnapshotIssues []string                 `json:"snapshot_issues,omitempty"`
+	Seal           *integrity.SealReport    `json:"seal"`
+	SealFiles      []SealFileView           `json:"seal_files"`
+	Remotes        []integrity.RemoteReport `json:"remotes"`
+	Rules          []policy.RuleMeta        `json:"rules"`
+	Policy         config.Policy            `json:"policy"`
+	HookSnippet    string                   `json:"hook_snippet"`
 }
 
 // SealFileView joins expected sealed baseline hashes with live verification status.

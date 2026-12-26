@@ -29,7 +29,7 @@ flowchart LR
   Agent["Coding agent or shell"] -->|"PreToolUse JSON / CLI"| Hook["deadbolt hook agent / check"]
   Hook --> Lexer["Shell Lexer\n(unwraps nested shells)"]
   Hook --> Diff["Delta Diff Analyzer\n(tests, CI, secrets)"]
-  Lexer --> Engine["Policy Engine\n(27 built-in rules)"]
+  Lexer --> Engine["Policy Engine\n(33 built-in rules)"]
   Diff --> Engine
   Engine -->|"allow / ask / deny"| Agent
   Engine -->|"flock + SHA-256 + Ed25519"| Ledger["Detached Audit Ledger\n(~/.deadbolt/vault)"]
@@ -82,10 +82,19 @@ echo '{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command"
 ./deadbolt anchor export --out /path/to/head.anchor.json
 ./deadbolt anchor verify /path/to/head.anchor.json
 
-# Deep-verify vault bit-rot, emit SARIF 2.1.0 for CI, or preview safe GC pruning
+# Deep-verify vault bit-rot, inspect health, compare snapshots, or emit SARIF 2.1.0 for CI
+./deadbolt doctor
+./deadbolt status
+./deadbolt key show
+./deadbolt policy list --pack quality
+./deadbolt policy validate
 ./deadbolt vault-verify
 ./deadbolt vault-prune --keep 10 --dry-run
+./deadbolt diff-snapshots <from-id> <to-id>
 ./deadbolt verify --sarif
+
+# Pin the expected Ed25519 key outside $DEADBOLT_HOME to detect keyring replacement
+export DEADBOLT_TRUSTED_KEY_ID="$(./deadbolt key show --json | node -e "console.log(JSON.parse(require('fs').readFileSync(0,'utf8')).key_id)")"
 
 # Open the local forensics workbench (synthetic demo or live repo)
 ./deadbolt ui --demo
@@ -112,13 +121,14 @@ What is covered:
 - PreToolUse JSON hook protocol, idempotent `.bak` settings merge, non-destructive git hook chaining, loopback Host/CSRF/CSP protections, and offline Playwright E2E checks.
 
 ## Threat model and limitations
-- **What Deadbolt does stop:** destructive agent/shell commands, shell obfuscation pipes, newly introduced test/CI/lint sabotage, outbound credential uploads, edits to guardrail files, out-of-band lockfile/workflow tampering, upstream force-pushes, and vendor lockout via signed offline bundles.
+- **What Deadbolt does stop:** destructive agent/shell commands, shell obfuscation pipes, newly introduced test/CI/lint sabotage, deleted test/workflow files, outbound credential uploads, edits to guardrail files, out-of-band lockfile/workflow tampering, upstream force-pushes, and vendor lockout via signed offline bundles.
 - **What Deadbolt does NOT replace:** kernel-level OS sandboxing (containers, VMs, Seatbelt, bubblewrap) against root compromise or raw syscalls bypassing hooks, or visibility into closed-source remote vendor servers.
+- See [CLI Reference](docs/CLI.md) and [Threat Model](docs/THREAT_MODEL.md) for full command flags, exit codes, and trust boundaries.
 
 ## Roadmap
 - Add optional `age` encryption for off-machine `.bundle` backups and vault snapshots.
 - Add AST-aware assertion counting for TypeScript, Python, and Rust beyond regex deltas.
-- Add off-host key pinning to detect complete `$DEADBOLT_HOME` replacement under same-UID compromise.
+- Add interactive snapshot pair diff and deep-verify actions inside the local workbench UI.
 
 ## What I learned
 - Keeping an anti-sabotage tool on Go's standard library alone eliminates an entire dependency supply-chain surface while delivering 9.2 ms end-to-end hook latency including `flock`, SHA-256 chaining, Ed25519 signing, and `fsync`.

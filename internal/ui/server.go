@@ -277,29 +277,24 @@ func LoadLiveState(home, repoRoot string) (demo.WorkbenchState, error) {
 		}
 	}
 
-	// Surface corrupted/missing-blob snapshots in ledger_verify if otherwise intact.
-	if len(snapIssues) > 0 && verifyRep.Valid {
-		verifyRep.Valid = false
-		verifyRep.Reason = fmt.Sprintf("%d corrupted or incomplete snapshot(s): %s", len(snapIssues), snapIssues[0])
-	}
-
 	hookJSON, _ := json.MarshalIndent(map[string]any{"hooks": hooks.BuildAgentSettingsSnippet("deadbolt")}, "", "  ")
 	return demo.WorkbenchState{
-		DemoMode:     false,
-		GeneratedAt:  time.Now().UTC().Format(time.RFC3339),
-		RepoName:     filepath.Base(absRoot),
-		RepoID:       pol.RepoID,
-		KeyID:        kr.KeyID,
-		Mode:         pol.Mode,
-		LedgerVerify: verifyRep,
-		Entries:      entries,
-		Snapshots:    snaps,
-		Seal:         sealRep,
-		SealFiles:    sealFiles,
-		Remotes:      remotes,
-		Rules:        policy.Catalog(),
-		Policy:       pol,
-		HookSnippet:  string(hookJSON),
+		DemoMode:       false,
+		GeneratedAt:    time.Now().UTC().Format(time.RFC3339),
+		RepoName:       filepath.Base(absRoot),
+		RepoID:         pol.RepoID,
+		KeyID:          kr.KeyID,
+		Mode:           pol.Mode,
+		LedgerVerify:   verifyRep,
+		Entries:        entries,
+		Snapshots:      snaps,
+		SnapshotIssues: snapIssues,
+		Seal:           sealRep,
+		SealFiles:      sealFiles,
+		Remotes:        remotes,
+		Rules:          policy.Catalog(),
+		Policy:         pol,
+		HookSnippet:    string(hookJSON),
 	}, nil
 }
 
