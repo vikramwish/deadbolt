@@ -88,6 +88,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return cmdBundleDecrypt(rest, stdout, stderr)
 	case "audit":
 		return cmdAudit(rest, stdout, stderr)
+	case "export-audit":
+		return cmdExportAudit(rest, stdout, stderr)
 	case "ledger-verify":
 		return cmdLedgerVerify(rest, stdout, stderr)
 	case "anchor":
@@ -131,6 +133,7 @@ Usage:
   deadbolt bundle-verify <bundle-path> [--json]
   deadbolt bundle-decrypt --out <bundle-path> [--passphrase-file PATH] [--json] <enc-path>
   deadbolt audit [--repo DIR] [--limit N] [--decision DENY] [--json]
+  deadbolt export-audit [--repo DIR] --out PATH [--format jsonl|csv] [--since SEQ] [--allow-tampered]
   deadbolt ledger-verify [--repo DIR] [--json]
   deadbolt anchor export [--repo DIR] --out PATH
   deadbolt anchor verify [--repo DIR] <anchor-path> [--json]

@@ -362,12 +362,13 @@ func cmdDiffSnapshots(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("diff-snapshots", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	repoFlag := fs.String("repo", "", "repository directory")
+	stat := fs.Bool("stat", false, "print one-line +N ~M -D summary")
 	asJSON := fs.Bool("json", false, "JSON output")
 	if err := fs.Parse(args); err != nil {
 		return 1
 	}
 	if fs.NArg() < 2 {
-		fmt.Fprintln(stderr, "usage: deadbolt diff-snapshots [--repo DIR] <from-id> <to-id>")
+		fmt.Fprintln(stderr, "usage: deadbolt diff-snapshots [--repo DIR] [--stat] [--json] <from-id> <to-id>")
 		return 1
 	}
 	ctx, err := openContext(*repoFlag)
@@ -382,6 +383,10 @@ func cmdDiffSnapshots(args []string, stdout, stderr io.Writer) int {
 	}
 	if *asJSON {
 		_ = json.NewEncoder(stdout).Encode(d)
+		return 0
+	}
+	if *stat {
+		fmt.Fprintf(stdout, "+%d ~%d -%d\n", len(d.Added), len(d.Modified), len(d.Deleted))
 		return 0
 	}
 	fmt.Fprintf(stdout, "Diff %s -> %s: +%d added, ~%d modified, -%d deleted\n", d.FromID, d.ToID, len(d.Added), len(d.Modified), len(d.Deleted))
