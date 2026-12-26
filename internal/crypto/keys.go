@@ -38,6 +38,31 @@ func KeyIDFromPublic(pub ed25519.PublicKey) string {
 	return SHA256Hex(pub)[:16]
 }
 
+// LoadKeyring loads an existing Ed25519 keypair from home/keys without creating one.
+// Verification paths must use LoadKeyring so a missing home fails loudly instead of
+// generating a fresh keypair.
+func LoadKeyring(home string) (*Keyring, error) {
+	privPath := filepath.Join(home, "keys", "ed25519.key")
+	privRaw, err := os.ReadFile(privPath)
+	if err != nil {
+		return nil, fmt.Errorf("read private key: %w", err)
+	}
+	privBytes, err := hex.DecodeString(strings.TrimSpace(string(privRaw)))
+	if err != nil {
+		return nil, fmt.Errorf("decode private key: %w", err)
+	}
+	if len(privBytes) != ed25519.PrivateKeySize {
+		return nil, fmt.Errorf("invalid private key length: %d", len(privBytes))
+	}
+	priv := ed25519.PrivateKey(privBytes)
+	pub := priv.Public().(ed25519.PublicKey)
+	return &Keyring{
+		KeyID:  KeyIDFromPublic(pub),
+		Public: pub,
+		priv:   priv,
+	}, nil
+}
+
 // LoadOrCreateKeyring loads an existing Ed25519 keypair from home/keys or creates a new one.
 // Private keys are written with strict 0600 permissions.
 func LoadOrCreateKeyring(home string) (*Keyring, error) {
@@ -48,23 +73,10 @@ func LoadOrCreateKeyring(home string) (*Keyring, error) {
 	privPath := filepath.Join(keysDir, "ed25519.key")
 	pubPath := filepath.Join(keysDir, "ed25519.pub")
 
-	if privRaw, err := os.ReadFile(privPath); err == nil {
-		privBytes, err := hex.DecodeString(strings.TrimSpace(string(privRaw)))
-		if err != nil {
-			return nil, fmt.Errorf("decode private key: %w", err)
-		}
-		if len(privBytes) != ed25519.PrivateKeySize {
-			return nil, fmt.Errorf("invalid private key length: %d", len(privBytes))
-		}
-		priv := ed25519.PrivateKey(privBytes)
-		pub := priv.Public().(ed25519.PublicKey)
-		return &Keyring{
-			KeyID:  KeyIDFromPublic(pub),
-			Public: pub,
-			priv:   priv,
-		}, nil
+	if _, err := os.Stat(privPath); err == nil {
+		return LoadKeyring(home)
 	} else if !os.IsNotExist(err) {
-		return nil, fmt.Errorf("read private key: %w", err)
+		return nil, fmt.Errorf("stat private key: %w", err)
 	}
 
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
@@ -134,13 +146,54 @@ func writeFileAtomic(path string, data []byte, mode os.FileMode) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	return os.Rename(tmpName, path)
+	if err := os.Rename(tmpName, path); err != nil {
+		return err
+	}
+	syncDir(dir)
+	return nil
 }
 
-// WriteFileAtomic exposes atomic file replacement for vault and config manifests.
+// WriteFileAtomic exposes atomic file replacement (fsync file + fsync parent dir).
 func WriteFileAtomic(path string, data []byte, mode os.FileMode) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
 	return writeFileAtomic(path, data, mode)
+}
+
+// WriteFileAtomicDeferredDirSync writes atomically and fsyncs the file, leaving parent
+// directory fsync to the caller via SyncDir so multi-file restores issue one dir fsync
+// per unique directory instead of one per file.
+func WriteFileAtomicDeferredDirSync(path string, data []byte, mode os.FileMode) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, ".tmp-*")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	defer func() { _ = os.Remove(tmpName) }()
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Chmod(mode); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmpName, path)
+}
+
+// SyncDir best-effort fsyncs dir on Unix platforms.
+func SyncDir(dir string) {
+	syncDir(dir)
 }

@@ -22,11 +22,11 @@ const (
 
 // RemoteRecord stores the last verified signed head commit for a remote/branch ref.
 type RemoteRecord struct {
-	Ref         string `json:"ref"`
-	CommitSHA   string `json:"commit_sha"`
-	RecordedAt  string `json:"recorded_at"`
-	Signature   string `json:"signature"`
-	KeyID       string `json:"key_id"`
+	Ref        string `json:"ref"`
+	CommitSHA  string `json:"commit_sha"`
+	RecordedAt string `json:"recorded_at"`
+	Signature  string `json:"signature"`
+	KeyID      string `json:"key_id"`
 }
 
 // RemoteReport summarizes an upstream history-rewrite check.
@@ -43,6 +43,12 @@ type RemoteReport struct {
 // CheckRemote verifies whether the current remote tracking branch preserves the last recorded
 // commit as an ancestor. Force-pushes or upstream history rewrites trigger HISTORY_REWRITE.
 func CheckRemote(home, repoRoot string, pol config.Policy, kr *crypto.Keyring, remote string, fetch bool) (RemoteReport, error) {
+	return CheckRemoteWithAnchor(home, repoRoot, pol, kr, remote, fetch, false)
+}
+
+// CheckRemoteWithAnchor behaves like CheckRemote, and additionally refuses silent re-pinning
+// when hadPriorBaseline is true (from the ledger anchor) yet remotes.json has gone missing.
+func CheckRemoteWithAnchor(home, repoRoot string, pol config.Policy, kr *crypto.Keyring, remote string, fetch, hadPriorBaseline bool) (RemoteReport, error) {
 	if remote == "" {
 		remote = "origin"
 	}
@@ -78,6 +84,16 @@ func CheckRemote(home, repoRoot string, pol config.Policy, kr *crypto.Keyring, r
 
 	prev, exists := records[key]
 	if !exists {
+		if hadPriorBaseline {
+			return RemoteReport{
+				Remote:     remote,
+				Branch:     branch,
+				Status:     RemoteHistoryRewrite,
+				CurrentSHA: curSHA,
+				CheckedAt:  now,
+				Detail:     fmt.Sprintf("remote baseline for %s is missing despite prior ledger record — refusing silent re-pin", key),
+			}, nil
+		}
 		sig := kr.SignHex(key + ":" + curSHA)
 		records[key] = RemoteRecord{
 			Ref:        key,
@@ -99,7 +115,7 @@ func CheckRemote(home, repoRoot string, pol config.Policy, kr *crypto.Keyring, r
 		}, nil
 	}
 
-	if prev.KeyID == kr.KeyID && !kr.VerifyHex(key+":"+prev.CommitSHA, prev.Signature) {
+	if !VerifyRemoteRecord(prev, kr) {
 		return RemoteReport{
 			Remote:      remote,
 			Branch:      branch,
@@ -107,7 +123,7 @@ func CheckRemote(home, repoRoot string, pol config.Policy, kr *crypto.Keyring, r
 			PreviousSHA: prev.CommitSHA,
 			CurrentSHA:  curSHA,
 			CheckedAt:   now,
-			Detail:      "stored remote baseline signature is invalid (vault tampered)",
+			Detail:      "stored remote baseline key_id or Ed25519 signature is invalid (vault tampered)",
 		}, nil
 	}
 
@@ -157,6 +173,14 @@ func CheckRemote(home, repoRoot string, pol config.Policy, kr *crypto.Keyring, r
 	}, nil
 }
 
+// VerifyRemoteRecord checks strict KeyID match and Ed25519 signature validity.
+func VerifyRemoteRecord(rec RemoteRecord, kr *crypto.Keyring) bool {
+	if kr == nil || rec.KeyID != kr.KeyID {
+		return false
+	}
+	return kr.VerifyHex(rec.Ref+":"+rec.CommitSHA, rec.Signature)
+}
+
 // LoadRemoteRecords exposes pinned remote baselines for the workbench UI.
 func LoadRemoteRecords(home, repoID string) ([]RemoteRecord, error) {
 	statePath := filepath.Join(config.VaultDir(home, repoID), "remotes.json")
@@ -200,7 +224,7 @@ func currentBranch(repoRoot string) (string, error) {
 		return "", fmt.Errorf("detect current branch: %w", err)
 	}
 	if b == "HEAD" {
-		return "main", nil
+		return "", fmt.Errorf("HEAD is detached; checkout a named branch before running remote-check")
 	}
 	return b, nil
 }

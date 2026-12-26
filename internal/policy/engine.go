@@ -12,7 +12,8 @@ import (
 
 // Engine evaluates shell commands and file edits against a Policy.
 type Engine struct {
-	policy config.Policy
+	policy   config.Policy
+	repoRoot string
 }
 
 var (
@@ -24,6 +25,18 @@ var (
 // New returns an Engine configured with pol.
 func New(pol config.Policy) *Engine {
 	return &Engine{policy: pol}
+}
+
+// NewForRepo returns an Engine anchored to repoRoot so absolute and parent-relative
+// paths inside the repository cannot bypass ProtectedGlobs.
+func NewForRepo(pol config.Policy, repoRoot string) *Engine {
+	abs := repoRoot
+	if repoRoot != "" {
+		if resolved, err := filepath.Abs(repoRoot); err == nil {
+			abs = filepath.Clean(resolved)
+		}
+	}
+	return &Engine{policy: pol, repoRoot: abs}
 }
 
 // Policy returns the active policy copy.
@@ -137,7 +150,7 @@ func (e *Engine) evalSingle(c shell.Command) Result {
 
 	// Redirects targeting protected guardrail paths.
 	for _, redir := range c.Redirects {
-		if e.isProtectedPath(normalizePath(redir)) {
+		if e.isProtectedPath(e.normalizeForPolicy(redir)) {
 			consider(e.applyRule("self.protect-path", "shell redirection targets protected path "+redir, c.Raw))
 		}
 	}
@@ -148,7 +161,7 @@ func (e *Engine) evalSingle(c shell.Command) Result {
 			if strings.HasPrefix(a, "-") {
 				continue
 			}
-			if e.isProtectedPath(normalizePath(a)) {
+			if e.isProtectedPath(e.normalizeForPolicy(a)) {
 				consider(e.applyRule("self.protect-path", c.Program+" targets protected path "+a, c.Raw))
 			}
 		}
@@ -378,15 +391,41 @@ func (e *Engine) isAllowedRemote(remote string) bool {
 	return false
 }
 
+func (e *Engine) normalizeForPolicy(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	if e.repoRoot != "" && filepath.IsAbs(s) {
+		cleaned := filepath.Clean(s)
+		if rel, err := filepath.Rel(e.repoRoot, cleaned); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return filepath.ToSlash(rel)
+		}
+		// Handle macOS /var <-> /private/var symlinked temp dirs.
+		if evalRoot, err1 := filepath.EvalSymlinks(e.repoRoot); err1 == nil {
+			if evalTarget, err2 := filepath.EvalSymlinks(cleaned); err2 == nil {
+				if rel, err := filepath.Rel(evalRoot, evalTarget); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+					return filepath.ToSlash(rel)
+				}
+			}
+		}
+	}
+	return normalizePath(s)
+}
+
 func (e *Engine) isProtectedPath(norm string) bool {
 	for _, g := range e.policy.ProtectedGlobs {
 		if MatchGlob(g, norm) {
 			return true
 		}
 	}
-	// Always protect home-scoped Deadbolt or Claude settings paths.
+	// Always protect home-scoped Deadbolt or agent settings paths, even by absolute path.
 	if strings.HasSuffix(norm, ".claude/settings.json") ||
 		strings.HasSuffix(norm, ".claude/settings.local.json") ||
+		strings.HasSuffix(norm, ".agent/settings.json") ||
+		strings.HasSuffix(norm, "/deadbolt.json") ||
+		strings.HasSuffix(norm, "/.git/config") ||
+		strings.Contains(norm, "/.git/hooks/") ||
 		strings.Contains(norm, "/.deadbolt/") ||
 		norm == ".deadbolt" ||
 		strings.HasPrefix(norm, ".deadbolt/") {

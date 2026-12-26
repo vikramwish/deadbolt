@@ -44,7 +44,7 @@ var (
 
 // EvaluateEdit checks a file modification (oldContent -> newContent) for silent sabotage.
 func (e *Engine) EvaluateEdit(filePath, oldContent, newContent string) Result {
-	norm := normalizePath(filePath)
+	norm := e.normalizeForPolicy(filePath)
 	if e.isProtectedPath(norm) {
 		return e.applyRule("self.protect-path", "modification of protected guardrail file "+norm, norm)
 	}

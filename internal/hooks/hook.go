@@ -142,16 +142,24 @@ func relPath(repoRoot, cwd, fp string) string {
 	if fp == "" {
 		return ""
 	}
+	target := fp
+	if !filepath.IsAbs(target) && cwd != "" {
+		target = filepath.Join(cwd, target)
+	}
+	target = filepath.Clean(target)
 	base := repoRoot
 	if base == "" {
 		base = cwd
 	}
-	if base != "" && filepath.IsAbs(fp) {
-		if rel, err := filepath.Rel(base, fp); err == nil && !strings.HasPrefix(rel, "..") {
+	if base != "" && filepath.IsAbs(target) {
+		if absBase, err := filepath.Abs(base); err == nil {
+			base = absBase
+		}
+		if rel, err := filepath.Rel(base, target); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 			return filepath.ToSlash(rel)
 		}
 	}
-	return filepath.ToSlash(fp)
+	return filepath.ToSlash(target)
 }
 
 func readExisting(repoRoot, cwd, fp string) string {
