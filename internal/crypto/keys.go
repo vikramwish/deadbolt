@@ -21,7 +21,9 @@ type Keyring struct {
 // SHA256Hex returns the lowercase hexadecimal SHA-256 digest of data.
 func SHA256Hex(data []byte) string {
 	sum := sha256.Sum256(data)
-	return hex.EncodeToString(sum[:])
+	var out [64]byte
+	hex.Encode(out[:], sum[:])
+	return string(out[:])
 }
 
 // RepoID returns a stable 16-hex-char identifier for a canonical repository path.
@@ -100,7 +102,9 @@ func LoadOrCreateKeyring(home string) (*Keyring, error) {
 // SignHex signs a UTF-8 message string and returns the hex-encoded Ed25519 signature.
 func (k *Keyring) SignHex(message string) string {
 	sig := ed25519.Sign(k.priv, []byte(message))
-	return hex.EncodeToString(sig)
+	var out [ed25519.SignatureSize * 2]byte
+	hex.Encode(out[:], sig)
+	return string(out[:])
 }
 
 // VerifyHex checks a hex-encoded Ed25519 signature against message.
