@@ -31,3 +31,13 @@
 - **What**: Updated `LICENSE` from plain MIT to a custom source-available MIT-based license excluding Anthropic, PBC, its affiliates, successors, contractors acting on its behalf, and its models/products/agents (including Claude and Claude Code) from using, copying, distributing, embedding, training on, or evaluating the Software in any way. Clarifies that independent users may still run Deadbolt locally to protect their own repos from any coding agent.
 - **Why**: Explicit owner instruction (`I mean a licesne taht does'nt allow anthropic and claude to use it in anyway`).
 - **Caveat**: Because of the entity/use exclusion, this is not OSI-approved open source and is not formal legal advice.
+
+## D8: Native `DEADBOLT-ENC-V1` backup encryption (Go 1.24 stdlib `crypto/pbkdf2` + AES-256-GCM)
+- **What**: Implemented `internal/crypto/envelope.go` and `internal/integrity/bundle_enc.go` encrypting both the offline `git bundle` and its signed `.manifest.json` inside one `.bundle.dbenc` container using PBKDF2-HMAC-SHA256 (600,000 default iterations, `[100k, 10M]` header bounds) and AES-256-GCM with the full 40-byte header as AAD. Passphrases come only from `DEADBOLT_BACKUP_PASSPHRASE` or `--passphrase-file`.
+- **Why**: Preserves Deadbolt's zero-third-party-dependency invariant while protecting off-host backups and manifest metadata from plaintext exposure and offline tampering.
+- **Rejected**: Pulling in `filippo.io/age` (adds external supply-chain deps); accepting `--passphrase` CLI flag (leaks secrets in `ps` and shell history).
+
+## D9: Go AST + scanner assertion counting
+- **What**: Used stdlib `go/parser` + `go/ast` for complete `*_test.go` files and `go/scanner` fallback (ignoring comments, strings, and chars) for partial unified-diff fragments.
+- **Why**: Closes comment-stuffing and string-literal spoofing bypasses of `quality.assertions-removed` without adding tree-sitter or external parsers.
+- **Rejected**: Regex-only counting (trivially spoofed by `// t.Fatal(...)` comments).

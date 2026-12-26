@@ -76,9 +76,11 @@ echo '{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command"
 ./deadbolt remote-check --remote origin --fetch
 ./deadbolt ledger-verify
 
-# Export a verified offline git bundle and off-vault ledger head anchor
+# Export a verified offline git bundle (optional AES-256-GCM encryption via DEADBOLT_BACKUP_PASSPHRASE) and ledger head anchor
 ./deadbolt bundle --out /path/to/backup.bundle
+./deadbolt bundle --encrypt --out /path/to/backup.bundle.dbenc
 ./deadbolt bundle-verify /path/to/backup.bundle
+./deadbolt bundle-decrypt --out /path/to/restored.bundle /path/to/backup.bundle.dbenc
 ./deadbolt anchor export --out /path/to/head.anchor.json
 ./deadbolt anchor verify /path/to/head.anchor.json
 
@@ -126,9 +128,9 @@ What is covered:
 - See [CLI Reference](docs/CLI.md) and [Threat Model](docs/THREAT_MODEL.md) for full command flags, exit codes, and trust boundaries.
 
 ## Roadmap
-- Add optional `age` encryption for off-machine `.bundle` backups and vault snapshots.
-- Add AST-aware assertion counting for TypeScript, Python, and Rust beyond regex deltas.
-- Add interactive snapshot pair diff and deep-verify actions inside the local workbench UI.
+- Add AST-aware assertion counting for TypeScript, Python, and Rust (Go `*_test.go` AST/scanner support shipped in `v0.4.0`).
+- Add optional `age` wire-format compatibility alongside Deadbolt's native `DEADBOLT-ENC-V1` (AES-256-GCM + PBKDF2-HMAC-SHA256) encrypted bundles.
+- Add interactive snapshot restore dry-run preview inside the local workbench UI.
 
 ## What I learned
 - Keeping an anti-sabotage tool on Go's standard library alone eliminates an entire dependency supply-chain surface while delivering 9.2 ms end-to-end hook latency including `flock`, SHA-256 chaining, Ed25519 signing, and `fsync`.

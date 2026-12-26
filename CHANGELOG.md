@@ -2,6 +2,18 @@
 
 All notable changes to Deadbolt are documented in this file.
 
+## v0.4.0 (2026-12-26)
+### Security & Backup Encryption
+- Added zero-dependency `DEADBOLT-ENC-V1` authenticated backup encryption (`internal/crypto/envelope.go`, `internal/integrity/bundle_enc.go`) using Go 1.24 stdlib `crypto/pbkdf2` (PBKDF2-HMAC-SHA256, 600,000 default iterations, `[100k, 10M]` bounds) + AES-256-GCM with the full 40-byte header as AAD, random salt/nonce, key zeroing (`clear(key)`), and `0600` atomic writes.
+- Added `deadbolt bundle --encrypt [--passphrase-file PATH]` and `deadbolt bundle-decrypt --out <bundle-path> [--passphrase-file PATH] <enc-path>` (reads passphrase from `DEADBOLT_BACKUP_PASSPHRASE` or file, never argv; verifies AEAD, SHA-256, Ed25519 `key_id`/signature, and `git bundle verify` inside a private temp dir before writing plaintext).
+- Added Go AST / token-scanner assertion counting (`internal/policy/ast_go.go`) defeating comment-stuffing and string-literal spoofing against `quality.assertions-removed`.
+- Blocked `git push --mirror` (`git.force-push`) and `go test -run '^$'` in CI workflows (`ci.weaken-gate`).
+
+### Workbench UI & CLI Polish
+- Added CSRF-protected `POST /api/vault/verify` and `POST /api/vault/diff` endpoints plus interactive "Deep verify SHA-256" and "Diff checkpoints" controls in the Snapshots view (desktop & mobile E2E covered).
+- Updated `deadbolt doctor --json` to report mismatched `DEADBOLT_TRUSTED_KEY_ID` as structured `keyring: FAIL` (exit `2`) while keeping `openContext` fail-closed (exit `1`), and gated POSIX `0600` mode check on `runtime.GOOS != "windows"`.
+- Bumped CLI `version` to `0.4.0`.
+
 ## v0.3.0 (2026-12-26)
 ### Security & Policy
 - Added 6 new sabotage-detection rules (33 total): `git.history-wipe`, `git.stash-drop`, `exfil.package-publish`, `fs.chmod-unsafe`, `quality.test-file-deleted`, and `ci.workflow-deleted`.
