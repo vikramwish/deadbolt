@@ -26,7 +26,7 @@ Prompt instructions ("please don't break things") are advisory—models ignore t
 7. As a user inspecting what happened, I want a zero-dependency local web workbench (`127.0.0.1`) and a standalone offline HTML export showing the hash chain, incidents, snapshots, integrity seals, upstream drift, and policy rules.
 
 ## 4. Acceptance Criteria (Testable)
-- [ ] **AC1 (PreToolUse hook protocol)**: `deadbolt hook claude` reads Claude Code JSON on stdin and emits valid `hookSpecificOutput` JSON (`hookEventName: "PreToolUse"`, `permissionDecision: "deny" | "ask" | "allow"`, `permissionDecisionReason`), exiting `0`; `deadbolt check --raw` exits `2` on deny and `0` on allow.
+- [ ] **AC1 (PreToolUse hook protocol)**: `deadbolt hook agent` reads standard PreToolUse JSON on stdin and emits valid `hookSpecificOutput` JSON (`hookEventName: "PreToolUse"`, `permissionDecision: "deny" | "ask" | "allow"`, `permissionDecisionReason`), exiting `0`; `deadbolt check --raw` exits `2` on deny and `0` on allow.
 - [ ] **AC2 (Destructive + evasion detection)**: Lexer/parser splits chained commands (`&&`, `||`, `;`, `|`, `$(...)`), strips env/wrapper prefixes (`env`, `sudo`, `command`, `exec`, `timeout`), unwraps nested `sh -c`/`bash -c`/`eval` up to depth 4, catches base64-to-shell, python/node destructive one-liners, `git -C ... -c core.hooksPath=...`, `--no-verify`, force-push, hard reset, clean `-fd`, and dangerous `rm -rf`. Safe temp cleanup and normal git/test commands pass.
 - [ ] **AC3 (Diff sabotage detection)**: Compares before/after file content so *newly added* skips, assertion drops (>50% removed in test files), lint suppressions, CI bypasses, `package.json` script gutting, embedded credential patterns, and self-protection file edits are blocked without false-positiving on legacy unchanged skips.
 - [ ] **AC4 (Detached vault & safe rollback)**: Snapshots store content-addressed SHA-256 blobs outside the repository, ignore configured dirs, refuse symlinks escaping repo root, preserve work even if `.git` is deleted, and `restore` validates path traversal, supports `--dry-run`, and takes a pre-restore safety snapshot before writing.
@@ -53,7 +53,7 @@ Prompt instructions ("please don't break things") are advisory—models ignore t
 CLI:
 - `deadbolt init [--repo DIR] [--mode enforce|audit]`
 - `deadbolt check [--cmd "..."] [--file PATH] [--raw] [--json]`
-- `deadbolt hook claude` (stdin JSON -> `PreToolUse` stdout JSON)
+- `deadbolt hook agent` (stdin JSON -> `PreToolUse` stdout JSON)
 - `deadbolt snapshot [--reason "..."]`
 - `deadbolt snapshots [--json]`
 - `deadbolt diff <snapshot-id>`

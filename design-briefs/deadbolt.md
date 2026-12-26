@@ -1,6 +1,6 @@
-# Claude Design brief: Deadbolt
+# UI Design Brief: Deadbolt (archived — implemented directly without external design tools)
 
-**Repo to import:** https://github.com/vikramwish/deadbolt  (Import, then GitHub, in Claude Design)
+**Repo:** https://github.com/vikramwish/deadbolt
 **What it is:** Zero-dependency local-first anti-sabotage guardrail, detached checkpoint vault, and tamper-evident forensics workbench for AI coding agents and untrusted upstream changes.
 **Who it's for:** Solo developers, SDETs, and DevOps/Security engineers who need to verify in 10 seconds whether their repo, tests, CI workflows, and audit ledger are intact—and inspect blocked sabotage attempts.
 
