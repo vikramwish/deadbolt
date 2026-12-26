@@ -1,0 +1,54 @@
+=== ROUND 1 BASELINE ===
+goos: darwin
+goarch: arm64
+pkg: github.com/vikramwish/deadbolt/internal/harness
+cpu: Apple M4
+BenchmarkLedgerAppend_3000Existing-10            	       5	   7965000 ns/op	 7542617 B/op	   18551 allocs/op
+BenchmarkVaultSnapshot_LargeFiles_NoChange-10    	       5	  18801467 ns/op	33660016 B/op	     258 allocs/op
+BenchmarkSealVerify_LargeTree-10                 	       5	   1283767 ns/op	  150673 B/op	    1828 allocs/op
+PASS
+=== ROUND 1 CANDIDATE ===
+goos: darwin
+goarch: arm64
+pkg: github.com/vikramwish/deadbolt/internal/harness
+cpu: Apple M4
+BenchmarkLedgerAppend_3000Existing-10            	       5	   3995125 ns/op	   71265 B/op	      39 allocs/op
+BenchmarkVaultSnapshot_LargeFiles_NoChange-10    	       5	  21757467 ns/op	   61544 B/op	     224 allocs/op
+BenchmarkSealVerify_LargeTree-10                 	       5	    172333 ns/op	   82467 B/op	     144 allocs/op
+PASS
+=== ROUND 2 BASELINE ===
+goos: darwin
+goarch: arm64
+pkg: github.com/vikramwish/deadbolt/internal/harness
+cpu: Apple M4
+BenchmarkLedgerAppend_3000Existing-10            	       5	   8011775 ns/op	 7539907 B/op	   18455 allocs/op
+BenchmarkVaultSnapshot_LargeFiles_NoChange-10    	       5	  20591567 ns/op	33660038 B/op	     258 allocs/op
+BenchmarkSealVerify_LargeTree-10                 	       5	   1280300 ns/op	  150673 B/op	    1828 allocs/op
+PASS
+=== ROUND 2 CANDIDATE ===
+goos: darwin
+goarch: arm64
+pkg: github.com/vikramwish/deadbolt/internal/harness
+cpu: Apple M4
+BenchmarkLedgerAppend_3000Existing-10            	       5	   4787892 ns/op	   71268 B/op	      39 allocs/op
+BenchmarkVaultSnapshot_LargeFiles_NoChange-10    	       5	  22605058 ns/op	   64499 B/op	     231 allocs/op
+BenchmarkSealVerify_LargeTree-10                 	       5	    149608 ns/op	   81102 B/op	     141 allocs/op
+PASS
+=== ROUND 3 BASELINE ===
+goos: darwin
+goarch: arm64
+pkg: github.com/vikramwish/deadbolt/internal/harness
+cpu: Apple M4
+BenchmarkLedgerAppend_3000Existing-10            	       5	   7231742 ns/op	 7539412 B/op	   18476 allocs/op
+BenchmarkVaultSnapshot_LargeFiles_NoChange-10    	       5	  20003992 ns/op	33660041 B/op	     258 allocs/op
+BenchmarkSealVerify_LargeTree-10                 	       5	   1238658 ns/op	  150673 B/op	    1828 allocs/op
+PASS
+=== ROUND 3 CANDIDATE ===
+goos: darwin
+goarch: arm64
+pkg: github.com/vikramwish/deadbolt/internal/harness
+cpu: Apple M4
+BenchmarkLedgerAppend_3000Existing-10            	       5	   4210700 ns/op	   71265 B/op	      39 allocs/op
+BenchmarkVaultSnapshot_LargeFiles_NoChange-10    	       5	  24109833 ns/op	   62752 B/op	     227 allocs/op
+BenchmarkSealVerify_LargeTree-10                 	       5	    146808 ns/op	   81057 B/op	     139 allocs/op
+PASS
