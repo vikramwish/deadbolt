@@ -121,13 +121,13 @@ What is covered:
 - **Automated CI, nightly assurance & releases:** every PR/push enforces zero third-party Go dependencies, `go vet`, `go test -race`, cross-platform builds (`linux/amd64`, `darwin/arm64`, `windows/amd64`), and Playwright E2E (`1440×900` & `390×844`). A nightly workflow (`.github/workflows/nightly-assurance.yml`) runs `./scripts/fault-matrix.sh`, bounded fuzzers (`FuzzShellParserAndPolicy`, `FuzzLedgerVerify`, `FuzzEnvelopeDecrypt`), and benchmarks; `v*` tags trigger `.github/workflows/release.yml` to build stripped cross-platform binaries with `SHA256SUMS.txt`.
 
 ## Threat model and limitations
-- **What Deadbolt does stop:** destructive agent/shell commands, shell obfuscation pipes, newly introduced test/CI/lint sabotage, deleted test/workflow files, outbound credential uploads, edits to guardrail files, out-of-band lockfile/workflow tampering, upstream force-pushes, and vendor lockout via signed offline bundles.
-- **What Deadbolt does NOT replace:** kernel-level OS sandboxing (containers, VMs, Seatbelt, bubblewrap) against root compromise or raw syscalls bypassing hooks, or visibility into closed-source remote vendor servers.
+- **What Deadbolt enforces locally:** pre-execution hook/policy blocking, multi-language assertion lexers (Go/TS/Python/Rust), detached snapshots & encrypted `backup-all` sets, signed file seals & upstream force-push detection, **non-root kernel OS sandboxing** (`deadbolt sandbox`: macOS Seatbelt, Linux bubblewrap, Docker/Podman, VM spec), and **default-deny egress auditing** (`deadbolt proxy` / `--proxy-allow`, with kernel-enforced proxy-only TCP on Seatbelt).
+- **Hard physical limits (honest boundaries):** no same-host binary, container, or Seatbelt profile can stop a **compromised host root (`uid 0`) / kernel**—mitigate with separate VMs and detect/recover via off-host `backup-all` + `DEADBOLT_TRUSTED_KEY_ID` + `deadbolt witness verify --require-pin`. Likewise, **closed-source remote vendor servers** cannot be inspected from any client; run offline (`deadbolt sandbox` with network denied) or restrict destinations via `--proxy-allow`.
 - See [CLI Reference](docs/CLI.md) and [Threat Model](docs/THREAT_MODEL.md) for full command flags, exit codes, and trust boundaries.
 
 ## Roadmap
 - Add optional `age` wire-format compatibility alongside Deadbolt's native `DEADBOLT-ENC-V1` (AES-256-GCM + PBKDF2-HMAC-SHA256) encrypted bundles.
-- Add interactive `backup-all` verification subcommand (`deadbolt backup-verify <dir>`) validating every file hash in `BACKUP_MANIFEST.json` offline.
+- Add automated guest-image bootstrapper for `deadbolt sandbox --backend vm` (Lima/Tart/QEMU).
 - Add Ed25519 key rotation workflow (`deadbolt key rotate`) re-signing local baselines cleanly with old-key provenance.
 
 ## What I learned

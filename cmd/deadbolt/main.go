@@ -22,7 +22,7 @@ import (
 	"github.com/vikramwish/deadbolt/internal/vault"
 )
 
-const version = "0.5.0"
+const version = "0.6.0"
 
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
@@ -60,6 +60,12 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return cmdHook(rest, stdin, stdout, stderr)
 	case "sandbox":
 		return cmdSandbox(rest, stdout, stderr)
+	case "proxy":
+		return cmdProxy(rest, stdout, stderr)
+	case "witness":
+		return cmdWitness(rest, stdout, stderr)
+	case "backup-verify":
+		return runWitnessVerify(rest, stdout, stderr)
 	case "snapshot":
 		return cmdSnapshot(rest, stdout, stderr)
 	case "snapshots":
@@ -122,7 +128,10 @@ Usage:
   deadbolt policy list [--pack NAME] [--json] | validate [--repo DIR]
   deadbolt check [--repo DIR] [--cmd "..."] [--file PATH] [--staged] [--raw] [--json] [--sarif]
   deadbolt hook agent [--repo DIR]
-  deadbolt sandbox [--backend auto|seatbelt|bwrap|docker|podman|vm] [--repo DIR] [--allow-network] [--dry-run] [--json] -- <cmd> [args...]
+  deadbolt sandbox [--backend auto|seatbelt|bwrap|docker|podman|vm] [--repo DIR] [--allow-network|--proxy-allow hosts] [--dry-run] [--json] -- <cmd> [args...]
+  deadbolt proxy [--repo DIR] [--allow-host host1,*.domain]
+  deadbolt witness verify [--repo DIR] [--backup-dir DIR] [--anchor PATH] [--require-pin] [--json]
+  deadbolt backup-verify <backup-dir> [--json]
   deadbolt snapshot [--repo DIR] [--reason "..."] [--json]
   deadbolt snapshots [--repo DIR] [--deep] [--json]
   deadbolt vault-verify [--repo DIR] [--json]

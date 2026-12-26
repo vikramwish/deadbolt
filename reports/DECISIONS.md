@@ -50,3 +50,12 @@
 ## D11: Tamper-checked `export-audit` and unified `backup-all`
 - **What**: `export-audit` refuses to export a tampered ledger (exit `2`) unless `--allow-tampered` is explicitly supplied for forensic dumps; `backup-all` verifies ledger+seals before writing bundle, `seal.json`, `ledger.anchor.json`, and signed `BACKUP_MANIFEST.json` with SHA-256 digests.
 - **Why**: Ensures off-host archives and SIEM exports never silently launder corrupted evidence as clean.
+
+## D12: Kernel sandboxing via `deadbolt sandbox` (Seatbelt, bwrap, Docker/Podman, VM spec)
+- **What**: Implemented `internal/sandbox/sandbox.go` with macOS Seatbelt `(deny default)` (symlink-canonicalized, split `(allow signal (target self))`, `file-map-executable`, proxy-only `(remote ip "localhost:<port>")`), Linux `bwrap`, Docker/Podman, and VM spec JSON.
+- **Why**: Stops non-root agents and raw syscalls bypassing hooks. Explicitly verified live against XNU (`Operation not permitted` / `PermissionError`, rejecting exit `71` `execvp` failures).
+- **Rejected**: Claiming same-host sandboxes stop `uid 0` / host kernel compromise (physically impossible); pretending an unprovisioned VM image booted.
+
+## D13: Default-deny egress audit proxy (`deadbolt proxy`) and `deadbolt witness verify` without silent TLS MITM
+- **What**: Built loopback HTTP/HTTPS `CONNECT` allowlisting proxy (`internal/proxy/proxy.go`) recording host/port/bytes and blocking plaintext secret leaks, plus `witness verify` / `backup-verify` checking external pins/anchors and `BACKUP_MANIFEST.json` digests.
+- **Why**: Gives honest outbound visibility and off-host root-compromise detection without weakening TLS trust or making false claims about inspecting closed-source remote vendor servers.
