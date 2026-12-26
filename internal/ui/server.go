@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -96,6 +97,8 @@ func NewServer(opts ServerOptions) (*Server, error) {
 	mux.HandleFunc("/api/state", s.handleState)
 	mux.HandleFunc("/api/check", s.handleCheck)
 	mux.HandleFunc("/api/ledger/verify", s.handleLedgerVerify)
+	mux.HandleFunc("/api/vault/verify", s.handleVaultVerify)
+	mux.HandleFunc("/api/vault/diff", s.handleVaultDiff)
 	mux.HandleFunc("/api/snapshot/", s.handleSnapshotDetail)
 
 	s.httpSrv = &http.Server{
@@ -174,6 +177,9 @@ func LoadLiveState(home, repoRoot string) (demo.WorkbenchState, error) {
 	}
 	kr, err := crypto.LoadOrCreateKeyring(home)
 	if err != nil {
+		return demo.WorkbenchState{}, err
+	}
+	if err := crypto.CheckTrustedKeyPin(kr); err != nil {
 		return demo.WorkbenchState{}, err
 	}
 	lstore, err := ledger.Open(home, pol.RepoID, kr)
@@ -368,6 +374,173 @@ func (s *Server) handleLedgerVerify(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, st.LedgerVerify)
+}
+
+func validSnapshotID(id string) bool {
+	return id != "" && !strings.ContainsAny(id, `/\`) && !strings.Contains(id, "..")
+}
+
+func (s *Server) handleVaultVerify(w http.ResponseWriter, r *http.Request) {
+	if !s.validHost(r.Host) || !s.validToken(r) {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if s.opts.DemoMode {
+		st := demo.BuildState()
+		writeJSON(w, http.StatusOK, map[string]any{
+			"healthy": true,
+			"checked": len(st.Snapshots),
+			"issues":  []string{},
+		})
+		return
+	}
+	absRoot, err := filepath.Abs(s.opts.RepoRoot)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	pol, err := config.Load(filepath.Join(absRoot, config.PolicyFile), absRoot)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	kr, err := crypto.LoadOrCreateKeyring(s.opts.Home)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	if err := crypto.CheckTrustedKeyPin(kr); err != nil {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": err.Error()})
+		return
+	}
+	v, err := vault.Open(s.opts.Home, pol, kr)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	snaps, issues, err := v.ListDeep()
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	if issues == nil {
+		issues = []string{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"healthy": len(issues) == 0,
+		"checked": len(snaps),
+		"issues":  issues,
+	})
+}
+
+func (s *Server) handleVaultDiff(w http.ResponseWriter, r *http.Request) {
+	if !s.validHost(r.Host) || !s.validToken(r) {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var req struct {
+		FromID string `json:"from_id"`
+		ToID   string `json:"to_id"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
+		return
+	}
+	if !validSnapshotID(req.FromID) || !validSnapshotID(req.ToID) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid snapshot id"})
+		return
+	}
+	if s.opts.DemoMode {
+		st := demo.BuildState()
+		var from, to *vault.Manifest
+		for i := range st.Snapshots {
+			if st.Snapshots[i].ID == req.FromID {
+				from = &st.Snapshots[i]
+			}
+			if st.Snapshots[i].ID == req.ToID {
+				to = &st.Snapshots[i]
+			}
+		}
+		if from == nil || to == nil {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "snapshot not found"})
+			return
+		}
+		writeJSON(w, http.StatusOK, diffManifests(*from, *to))
+		return
+	}
+	absRoot, err := filepath.Abs(s.opts.RepoRoot)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	pol, err := config.Load(filepath.Join(absRoot, config.PolicyFile), absRoot)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	kr, err := crypto.LoadOrCreateKeyring(s.opts.Home)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	if err := crypto.CheckTrustedKeyPin(kr); err != nil {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": err.Error()})
+		return
+	}
+	v, err := vault.Open(s.opts.Home, pol, kr)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	d, err := v.DiffSnapshots(req.FromID, req.ToID)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, d)
+}
+
+func diffManifests(from, to vault.Manifest) vault.SnapshotPairDiff {
+	fm := make(map[string]vault.FileRecord, len(from.Files))
+	for _, f := range from.Files {
+		fm[f.Path] = f
+	}
+	tm := make(map[string]vault.FileRecord, len(to.Files))
+	for _, f := range to.Files {
+		tm[f.Path] = f
+	}
+	out := vault.SnapshotPairDiff{
+		FromID:   from.ID,
+		ToID:     to.ID,
+		Added:    []string{},
+		Modified: []string{},
+		Deleted:  []string{},
+	}
+	for p, f := range fm {
+		t, ok := tm[p]
+		if !ok {
+			out.Deleted = append(out.Deleted, p)
+		} else if t.SHA256 != f.SHA256 || t.Mode != f.Mode {
+			out.Modified = append(out.Modified, p)
+		}
+	}
+	for p := range tm {
+		if _, ok := fm[p]; !ok {
+			out.Added = append(out.Added, p)
+		}
+	}
+	sort.Strings(out.Added)
+	sort.Strings(out.Modified)
+	sort.Strings(out.Deleted)
+	return out
 }
 
 func (s *Server) handleSnapshotDetail(w http.ResponseWriter, r *http.Request) {
