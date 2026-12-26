@@ -29,7 +29,7 @@ flowchart LR
   Agent["Coding agent or shell"] -->|"PreToolUse JSON / CLI"| Hook["deadbolt hook agent / check"]
   Hook --> Lexer["Shell Lexer\n(unwraps nested shells)"]
   Hook --> Diff["Delta Diff Analyzer\n(tests, CI, secrets)"]
-  Lexer --> Engine["Policy Engine\n(24 built-in rules)"]
+  Lexer --> Engine["Policy Engine\n(27 built-in rules)"]
   Diff --> Engine
   Engine -->|"allow / ask / deny"| Agent
   Engine -->|"flock + SHA-256 + Ed25519"| Ledger["Detached Audit Ledger\n(~/.deadbolt/vault)"]
@@ -76,9 +76,16 @@ echo '{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command"
 ./deadbolt remote-check --remote origin --fetch
 ./deadbolt ledger-verify
 
-# Export a verified offline git bundle
+# Export a verified offline git bundle and off-vault ledger head anchor
 ./deadbolt bundle --out /path/to/backup.bundle
 ./deadbolt bundle-verify /path/to/backup.bundle
+./deadbolt anchor export --out /path/to/head.anchor.json
+./deadbolt anchor verify /path/to/head.anchor.json
+
+# Deep-verify vault bit-rot, emit SARIF 2.1.0 for CI, or preview safe GC pruning
+./deadbolt vault-verify
+./deadbolt vault-prune --keep 10 --dry-run
+./deadbolt verify --sarif
 
 # Open the local forensics workbench (synthetic demo or live repo)
 ./deadbolt ui --demo
@@ -111,8 +118,7 @@ What is covered:
 ## Roadmap
 - Add optional `age` encryption for off-machine `.bundle` backups and vault snapshots.
 - Add AST-aware assertion counting for TypeScript, Python, and Rust beyond regex deltas.
-- Add a Windows named-lockfile backend matching Unix `flock` for concurrent hook writes.
-- Add GitHub Actions SARIF output mode for `deadbolt check --staged` and `deadbolt verify`.
+- Add off-host key pinning to detect complete `$DEADBOLT_HOME` replacement under same-UID compromise.
 
 ## What I learned
 - Keeping an anti-sabotage tool on Go's standard library alone eliminates an entire dependency supply-chain surface while delivering 9.2 ms end-to-end hook latency including `flock`, SHA-256 chaining, Ed25519 signing, and `fsync`.
