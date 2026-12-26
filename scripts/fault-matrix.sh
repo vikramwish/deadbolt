@@ -18,6 +18,7 @@ echo "==> 3. Bounded fuzz runs"
 go test -fuzz=FuzzShellParserAndPolicy -fuzztime=5s -run='^$' ./internal/harness
 go test -fuzz=FuzzLedgerVerify -fuzztime=5s -run='^$' ./internal/harness
 go test -fuzz=FuzzEnvelopeDecrypt -fuzztime=5s -run='^$' ./internal/crypto
+go test -fuzz=FuzzAssertionLexers -fuzztime=5s -run='^$' ./internal/policy
 
 echo "==> 4. Cross-platform build check (linux/amd64, darwin/arm64, windows/amd64)"
 TMP_OUT="$(mktemp -d)"

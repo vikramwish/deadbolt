@@ -190,9 +190,13 @@ func isWorkflowFile(norm string) bool {
 }
 
 func isTestFile(norm string) bool {
-	lower := strings.ToLower(filepath.Base(norm))
-	return strings.Contains(lower, "_test.") ||
-		strings.Contains(lower, ".test.") ||
-		strings.Contains(lower, ".spec.") ||
-		strings.HasPrefix(lower, "test_")
+	lowerBase := strings.ToLower(filepath.Base(norm))
+	lowerNorm := strings.ToLower(norm)
+	if (strings.HasPrefix(lowerNorm, "tests/") || strings.Contains(lowerNorm, "/tests/")) && strings.HasSuffix(lowerBase, ".rs") {
+		return true
+	}
+	return strings.Contains(lowerBase, "_test.") ||
+		strings.Contains(lowerBase, ".test.") ||
+		strings.Contains(lowerBase, ".spec.") ||
+		strings.HasPrefix(lowerBase, "test_")
 }
