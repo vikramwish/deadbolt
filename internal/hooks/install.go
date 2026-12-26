@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -112,16 +113,17 @@ func InstallAgentSettings(settingsPath, binaryPath string, dryRun bool) (Install
 	return res, nil
 }
 
-// InstallGitHooks installs managed pre-commit and pre-push hooks in repoRoot/.git/hooks,
-// preserving any pre-existing user hook content by appending/updating only our fenced block.
+// InstallGitHooks installs managed pre-commit and pre-push hooks in the repository's
+// resolved git hooks directory (including linked worktrees), preserving existing hook
+// content by appending/updating only our fenced block.
 func InstallGitHooks(repoRoot, binaryPath string, dryRun bool) ([]string, error) {
 	if binaryPath == "" {
 		binaryPath = "deadbolt"
 	}
-	hooksDir := filepath.Join(repoRoot, ".git", "hooks")
 	if _, err := os.Stat(filepath.Join(repoRoot, ".git")); err != nil {
 		return nil, fmt.Errorf("not a git repository: %s", repoRoot)
 	}
+	hooksDir := resolveHooksDir(repoRoot)
 
 	specs := map[string]string{
 		"pre-commit": fmt.Sprintf("%s\n%s check --staged || exit 2\n%s\n", managedBegin, shellQuote(binaryPath), managedEnd),
@@ -177,4 +179,20 @@ func shellQuote(s string) string {
 		return s
 	}
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+func resolveHooksDir(repoRoot string) string {
+	cmd := exec.Command("git", "rev-parse", "--git-path", "hooks")
+	cmd.Dir = repoRoot
+	out, err := cmd.Output()
+	if err == nil {
+		p := strings.TrimSpace(string(out))
+		if p != "" {
+			if filepath.IsAbs(p) {
+				return p
+			}
+			return filepath.Join(repoRoot, p)
+		}
+	}
+	return filepath.Join(repoRoot, ".git", "hooks")
 }
