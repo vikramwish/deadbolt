@@ -11,6 +11,7 @@ import (
 
 	"github.com/vikramwish/deadbolt/internal/config"
 	"github.com/vikramwish/deadbolt/internal/ledger"
+	"github.com/vikramwish/deadbolt/internal/proxy"
 	"github.com/vikramwish/deadbolt/internal/sandbox"
 )
 
@@ -19,7 +20,8 @@ func cmdSandbox(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	backend := fs.String("backend", "auto", "sandbox backend: auto, seatbelt, bwrap, docker, podman, or vm")
 	repoFlag := fs.String("repo", "", "repository directory")
-	allowNet := fs.Bool("allow-network", false, "allow outbound network inside sandbox")
+	allowNet := fs.Bool("allow-network", false, "allow unrestricted outbound network inside sandbox")
+	proxyAllow := fs.String("proxy-allow", "", "comma-separated egress host allowlist routed through loopback audit proxy (Seatbelt enforces proxy-only TCP)")
 	image := fs.String("image", "alpine:3.21", "container image for docker/podman backend")
 	memMB := fs.Int("memory-mb", 2048, "memory limit in MB (container/vm)")
 	pids := fs.Int("pids-limit", 256, "PID limit (container)")
@@ -30,7 +32,7 @@ func cmdSandbox(args []string, stdout, stderr io.Writer) int {
 	}
 	cmdArgs := fs.Args()
 	if len(cmdArgs) == 0 {
-		fmt.Fprintln(stderr, "usage: deadbolt sandbox [--backend auto|seatbelt|bwrap|docker|podman|vm] [--repo DIR] [--allow-network] [--dry-run] [--json] -- <cmd> [args...]")
+		fmt.Fprintln(stderr, "usage: deadbolt sandbox [--backend auto|seatbelt|bwrap|docker|podman|vm] [--repo DIR] [--allow-network|--proxy-allow hosts] [--dry-run] [--json] -- <cmd> [args...]")
 		return 1
 	}
 
@@ -51,12 +53,47 @@ func cmdSandbox(args []string, stdout, stderr io.Writer) int {
 	home, _ := config.ResolveHome()
 	userHome, _ := os.UserHomeDir()
 
+	var px *proxy.Proxy
+	var proxyAddr string
+	var extraEnv []string
+	if strings.TrimSpace(*proxyAllow) != "" && !*dryRun {
+		var hosts []string
+		for _, h := range strings.Split(*proxyAllow, ",") {
+			if h = strings.TrimSpace(h); h != "" {
+				hosts = append(hosts, h)
+			}
+		}
+		var perr error
+		px, perr = proxy.New(proxy.Options{
+			AllowHosts: hosts,
+			OnEvent: func(ev proxy.Event) {
+				fmt.Fprintf(stderr, "[deadbolt-proxy] %s %s %s up=%dB down=%dB (%s)\n", ev.Decision, ev.Method, ev.Host, ev.BytesUp, ev.BytesDown, ev.Reason)
+			},
+		})
+		if perr != nil {
+			fmt.Fprintln(stderr, perr)
+			return 1
+		}
+		defer px.Close()
+		proxyAddr = px.Addr()
+		u := px.URL()
+		extraEnv = []string{
+			"HTTP_PROXY=" + u,
+			"HTTPS_PROXY=" + u,
+			"ALL_PROXY=" + u,
+			"http_proxy=" + u,
+			"https_proxy=" + u,
+			"all_proxy=" + u,
+		}
+	}
+
 	plan, err := sandbox.BuildPlan(sandbox.Options{
 		Backend:      *backend,
 		RepoRoot:     absRepo,
 		DeadboltHome: home,
 		HomeDir:      userHome,
 		AllowNetwork: *allowNet,
+		ProxyAddr:    proxyAddr,
 		Image:        *image,
 		MemoryMB:     *memMB,
 		PIDsLimit:    *pids,
@@ -86,7 +123,7 @@ func cmdSandbox(args []string, stdout, stderr io.Writer) int {
 		return 0
 	}
 
-	code, rerr := sandbox.Run(plan)
+	code, rerr := sandbox.RunWithEnv(plan, extraEnv)
 	if rerr != nil {
 		fmt.Fprintln(stderr, rerr)
 		return 1

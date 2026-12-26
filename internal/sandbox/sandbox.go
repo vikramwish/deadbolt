@@ -410,6 +410,12 @@ func buildVMPlan(opts Options, protRead, protWrite []string) (Plan, error) {
 
 // Run executes plan attached to stdio, returning the child process exit code.
 func Run(plan Plan) (int, error) {
+	return RunWithEnv(plan, nil)
+}
+
+// RunWithEnv executes plan with additional environment variables (for example
+// HTTP_PROXY/HTTPS_PROXY pointing at the loopback egress audit proxy).
+func RunWithEnv(plan Plan, extraEnv []string) (int, error) {
 	if plan.Backend == "vm" {
 		return 1, errors.New("vm backend emits a hardened spec (--dry-run); automated guest-image boot is not pre-provisioned")
 	}
@@ -417,6 +423,9 @@ func Run(plan Plan) (int, error) {
 		return 1, fmt.Errorf("sandbox backend %q is not installed on this host", plan.Backend)
 	}
 	cmd := exec.Command(plan.Executable, plan.Args...)
+	if len(extraEnv) > 0 {
+		cmd.Env = append(os.Environ(), extraEnv...)
+	}
 	cmd.Stdin = os.Stdin
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
