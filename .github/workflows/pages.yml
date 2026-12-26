@@ -28,7 +28,7 @@ jobs:
           cache: true
       - run: go build -o deadbolt ./cmd/deadbolt
       - run: ./deadbolt export-html --demo --out site/index.html
-      - uses: actions/configure-pages@v5
+      - uses: actions/configure-pages@v6
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site
