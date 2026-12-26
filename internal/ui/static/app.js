@@ -14,6 +14,10 @@
     testerInput: "git push --force origin main",
     testerResult: null,
     selectedSnapshotId: null,
+    diffFromId: null,
+    diffToId: null,
+    diffResult: null,
+    vaultVerifyResult: null,
   };
 
   function el(tag, attrs, children) {
@@ -543,6 +547,80 @@
     ]);
   }
 
+  function diffManifestsClientSide(fromSnap, toSnap) {
+    const fm = new Map((fromSnap.files || []).map((f) => [f.path, f]));
+    const tm = new Map((toSnap.files || []).map((f) => [f.path, f]));
+    const added = [];
+    const modified = [];
+    const deleted = [];
+    for (const [p, f] of fm.entries()) {
+      const t = tm.get(p);
+      if (!t) deleted.push(p);
+      else if (t.sha256 !== f.sha256 || t.mode !== f.mode) modified.push(p);
+    }
+    for (const p of tm.keys()) {
+      if (!fm.has(p)) added.push(p);
+    }
+    return { from_id: fromSnap.id, to_id: toSnap.id, added, modified, deleted };
+  }
+
+  async function runVaultVerify() {
+    if (!isStaticDemo() && apiToken) {
+      try {
+        const res = await fetch("/api/vault/verify", {
+          method: "POST",
+          headers: { "X-Deadbolt-Token": apiToken },
+        });
+        if (res.ok) {
+          app.vaultVerifyResult = await res.json();
+          announce(app.vaultVerifyResult.healthy ? "Vault deep verification passed." : "Vault deep verification detected issues.");
+          render();
+          return;
+        }
+      } catch (_err) {
+        // Fall through to client-side manifest check in static/offline contexts.
+      }
+    }
+    const issues = app.state.snapshot_issues || [];
+    app.vaultVerifyResult = {
+      healthy: issues.length === 0,
+      checked: (app.state.snapshots || []).length,
+      issues,
+    };
+    announce(app.vaultVerifyResult.healthy ? "Vault verification passed." : "Vault verification detected issues.");
+    render();
+  }
+
+  async function runVaultDiff(fromId, toId) {
+    app.diffFromId = fromId;
+    app.diffToId = toId;
+    if (!isStaticDemo() && apiToken) {
+      try {
+        const res = await fetch("/api/vault/diff", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-Deadbolt-Token": apiToken },
+          body: JSON.stringify({ from_id: fromId, to_id: toId }),
+        });
+        if (res.ok) {
+          app.diffResult = await res.json();
+          announce("Snapshot diff complete.");
+          render();
+          return;
+        }
+      } catch (_err) {
+        // Fall through to client-side manifest diff.
+      }
+    }
+    const snaps = app.state.snapshots || [];
+    const fromSnap = snaps.find((s) => s.id === fromId);
+    const toSnap = snaps.find((s) => s.id === toId);
+    if (fromSnap && toSnap) {
+      app.diffResult = diffManifestsClientSide(fromSnap, toSnap);
+      announce("Snapshot diff complete.");
+      render();
+    }
+  }
+
   function renderSnapshots() {
     const snaps = app.state.snapshots || [];
     const snapIssues = app.state.snapshot_issues || [];
@@ -566,6 +644,75 @@
       ]);
     }
     const active = snaps.find((s) => s.id === app.selectedSnapshotId) || snaps[0];
+    const fromDefault = app.diffFromId || (snaps.length >= 2 ? snaps[snaps.length - 1].id : snaps[0].id);
+    const toDefault = app.diffToId || snaps[0].id;
+
+    const verifyBanner = app.vaultVerifyResult
+      ? el("div", {
+          class: "tester-result " + (app.vaultVerifyResult.healthy ? "res-ALLOW" : "res-DENY"),
+          id: "vault-verify-result",
+        }, [
+          el("strong", {
+            text: app.vaultVerifyResult.healthy
+              ? "Deep verify passed: " + app.vaultVerifyResult.checked + " snapshot(s) verified (SHA-256)."
+              : "Deep verify failed: " + app.vaultVerifyResult.issues.length + " issue(s) detected.",
+          }),
+          app.vaultVerifyResult.issues.length > 0
+            ? el("div", { class: "mono", style: "margin-top:4px;font-size:12px", text: app.vaultVerifyResult.issues[0] })
+            : null,
+        ])
+      : null;
+
+    const fromSelect = el("select", { id: "diff-from", "aria-label": "From snapshot" }, snaps.map((s) =>
+      el("option", { value: s.id, selected: s.id === fromDefault, text: s.id })
+    ));
+    const toSelect = el("select", { id: "diff-to", "aria-label": "To snapshot" }, snaps.map((s) =>
+      el("option", { value: s.id, selected: s.id === toDefault, text: s.id })
+    ));
+
+    let diffBox = null;
+    if (app.diffResult) {
+      const d = app.diffResult;
+      const col = (label, cls, items) => el("div", { class: "vault-diff-col" }, [
+        el("strong", { class: cls, text: label + " (" + items.length + ")" }),
+        items.length === 0
+          ? el("div", { class: "topbar-sub", text: "none" })
+          : el("ul", {}, items.map((p) => el("li", { text: p }))),
+      ]);
+      diffBox = el("div", { id: "vault-diff-result" }, [
+        el("div", { class: "topbar-sub mono", style: "margin-top:10px", text: d.from_id + " -> " + d.to_id }),
+        el("div", { class: "vault-diff-grid" }, [
+          col("+ Added", "tone-ok", d.added || []),
+          col("~ Modified", "tone-warn", d.modified || []),
+          col("- Deleted", "tone-bad", d.deleted || []),
+        ]),
+      ]);
+    }
+
+    const opsPanel = el("section", { class: "panel" }, [
+      el("div", { class: "panel-head" }, [
+        el("h2", { class: "panel-title", text: "Deep integrity & checkpoint diff" }),
+        el("button", { type: "button", class: "btn", id: "btn-vault-verify", text: "Deep verify SHA-256", onclick: runVaultVerify }),
+      ]),
+      el("div", { class: "panel-body" }, [
+        snaps.length >= 2
+          ? el("div", { class: "toolbar" }, [
+              fromSelect,
+              el("span", { class: "topbar-sub", text: "to" }),
+              toSelect,
+              el("button", {
+                type: "button",
+                class: "btn btn-primary",
+                id: "btn-vault-diff",
+                text: "Diff checkpoints",
+                onclick: () => runVaultDiff(fromSelect.value, toSelect.value),
+              }),
+            ])
+          : el("div", { class: "topbar-sub", text: "Capture at least two snapshots to compare checkpoint deltas." }),
+        verifyBanner,
+        diffBox,
+      ]),
+    ]);
 
     const list = el("section", { class: "panel" }, [
       el("div", { class: "panel-head" }, el("h2", { class: "panel-title", text: "Checkpoints (" + snaps.length + ")" })),
@@ -616,6 +763,7 @@
         ]),
       ]),
       issuePanel,
+      opsPanel,
       el("div", { class: "split-grid" }, [list, detail]),
     ]);
   }

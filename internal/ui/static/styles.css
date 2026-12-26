@@ -290,7 +290,7 @@ html, body {
   color: var(--panel-bg);
 }
 
-input[type="text"], input[type="search"], textarea {
+input[type="text"], input[type="search"], select, textarea {
   font-family: var(--font-mono);
   font-size: 13px;
   color: var(--ink);
@@ -300,8 +300,36 @@ input[type="text"], input[type="search"], textarea {
   padding: 7px 10px;
 }
 
-input[type="text"]:focus, input[type="search"]:focus, textarea:focus {
+input[type="text"]:focus, input[type="search"]:focus, select:focus, textarea:focus {
   border-color: var(--cobalt);
+}
+
+.vault-diff-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.vault-diff-col {
+  border: 1px solid var(--rule);
+  background: #FFFFFF;
+  padding: 10px 12px;
+  border-radius: var(--radius);
+  min-width: 0;
+}
+
+.vault-diff-col ul {
+  list-style: none;
+  padding: 0;
+  margin: 6px 0 0;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  word-break: break-word;
+}
+
+@media (max-width: 960px) {
+  .vault-diff-grid { grid-template-columns: 1fr; }
 }
 
 /* Plate panels */
