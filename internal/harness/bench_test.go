@@ -191,3 +191,46 @@ func BenchmarkSealVerify_LargeTree(b *testing.B) {
 		}
 	}
 }
+
+func BenchmarkSealVerify_HeldOut_2000Files(b *testing.B) {
+	home := b.TempDir()
+	repo := makeSmallFilesRepo(b, 2000, 512)
+	_ = os.MkdirAll(filepath.Join(repo, ".github", "workflows"), 0o755)
+	_ = os.WriteFile(filepath.Join(repo, ".github", "workflows", "ci.yml"), []byte("name: CI\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(repo, "go.mod"), []byte("module bench\n"), 0o644)
+	kr, _ := crypto.LoadOrCreateKeyring(home)
+	pol := config.Default(repo)
+	if _, err := integrity.CreateSeal(home, repo, pol, kr); err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if _, err := integrity.VerifySeal(home, repo, pol, kr); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func BenchmarkLedgerAppendBatch_50(b *testing.B) {
+	home := b.TempDir()
+	kr, _ := crypto.LoadOrCreateKeyring(home)
+	ls, _ := ledger.Open(home, "bench-batch-0001", kr)
+	inputs := make([]ledger.Input, 50)
+	for i := range inputs {
+		inputs[i] = ledger.Input{
+			EventType: ledger.EventDecision,
+			Decision:  ledger.DecisionAllow,
+			Tool:      "Bash",
+			Summary:   "allowed routine test run",
+			Target:    "go test ./...",
+		}
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if _, err := ls.AppendBatch(inputs); err != nil {
+			b.Fatal(err)
+		}
+	}
+}

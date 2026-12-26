@@ -1,0 +1,15 @@
+goos: darwin
+goarch: arm64
+pkg: github.com/vikramwish/deadbolt/internal/harness
+cpu: Apple M4
+BenchmarkLedgerAppend_1000Existing-10              	       5	   4782842 ns/op	   10460 B/op	      37 allocs/op
+BenchmarkLedgerAppend_3000Existing-10              	       5	   5056342 ns/op	   10457 B/op	      37 allocs/op
+BenchmarkVaultSnapshot_SmallFiles_NoChange-10      	       5	  18227317 ns/op	 1577440 B/op	    5908 allocs/op
+BenchmarkVaultSnapshot_SmallFiles_OneChanged-10    	       5	  18362533 ns/op	 1524694 B/op	    5930 allocs/op
+BenchmarkVaultSnapshot_LargeFiles_NoChange-10      	       5	  23006158 ns/op	   24260 B/op	     195 allocs/op
+BenchmarkVaultRestore_SmallFiles_Full-10           	       5	  62469367 ns/op	 1393681 B/op	    5318 allocs/op
+BenchmarkSealVerify_LargeTree-10                   	       5	    138092 ns/op	   45345 B/op	     120 allocs/op
+BenchmarkSealVerify_HeldOut_2000Files-10           	       5	    160775 ns/op	   48755 B/op	     130 allocs/op
+BenchmarkLedgerAppendBatch_50-10                   	       5	   4394583 ns/op	  158612 B/op	     577 allocs/op
+PASS
+ok  	github.com/vikramwish/deadbolt/internal/harness	47.945s
