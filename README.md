@@ -121,6 +121,7 @@ What is covered:
 - Detached snapshot + restore surviving complete `.git` deletion, dry-run safety, pre-restore checkpointing, and symlink-escape refusal.
 - Seal tampering/deletion/addition detection, real bare-repo force-push `HISTORY_REWRITE` detection, and signed bundle corruption checks.
 - PreToolUse JSON hook protocol, idempotent `.bak` settings merge, non-destructive git hook chaining, loopback Host/CSRF/CSP protections, and offline Playwright E2E checks.
+- **Automated CI, nightly assurance & releases:** every PR/push enforces zero third-party Go dependencies, `go vet`, `go test -race`, cross-platform builds (`linux/amd64`, `darwin/arm64`, `windows/amd64`), and Playwright E2E (`1440×900` & `390×844`). A nightly workflow (`.github/workflows/nightly-assurance.yml`) runs `./scripts/fault-matrix.sh`, bounded fuzzers (`FuzzShellParserAndPolicy`, `FuzzLedgerVerify`, `FuzzEnvelopeDecrypt`), and benchmarks; `v*` tags trigger `.github/workflows/release.yml` to build stripped cross-platform binaries with `SHA256SUMS.txt`.
 
 ## Threat model and limitations
 - **What Deadbolt does stop:** destructive agent/shell commands, shell obfuscation pipes, newly introduced test/CI/lint sabotage, deleted test/workflow files, outbound credential uploads, edits to guardrail files, out-of-band lockfile/workflow tampering, upstream force-pushes, and vendor lockout via signed offline bundles.

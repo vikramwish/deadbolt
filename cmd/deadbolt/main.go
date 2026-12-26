@@ -66,6 +66,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return cmdVaultVerify(rest, stdout, stderr)
 	case "vault-prune":
 		return cmdVaultPrune(rest, stdout, stderr)
+	case "maintain":
+		return cmdMaintain(rest, stdout, stderr)
 	case "diff":
 		return cmdDiff(rest, stdout, stderr)
 	case "diff-snapshots":
@@ -118,6 +120,7 @@ Usage:
   deadbolt snapshots [--repo DIR] [--deep] [--json]
   deadbolt vault-verify [--repo DIR] [--json]
   deadbolt vault-prune [--repo DIR] --keep N [--dry-run|--yes] [--json]
+  deadbolt maintain [--repo DIR] [--keep N] [--anchor-out PATH] [--dry-run|--yes] [--json]
   deadbolt diff [--repo DIR] <snapshot-id> [--json]
   deadbolt diff-snapshots [--repo DIR] <from-id> <to-id> [--json]
   deadbolt restore [--repo DIR] [--dest DIR] <snapshot-id> [--dry-run] [--yes] [--json]

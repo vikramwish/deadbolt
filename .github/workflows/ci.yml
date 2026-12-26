@@ -17,8 +17,17 @@ jobs:
         with:
           go-version: "1.24"
           cache: true
+      - name: Enforce zero third-party Go dependencies
+        run: |
+          DEPS="$(go list -m all | tail -n +2)"
+          test -z "$DEPS" || (echo "Unexpected deps: $DEPS" && exit 1)
       - run: go vet ./...
       - run: go test -race -count=1 ./...
+      - name: Cross-platform build check
+        run: |
+          GOOS=linux GOARCH=amd64 go build -o /dev/null ./cmd/deadbolt
+          GOOS=darwin GOARCH=arm64 go build -o /dev/null ./cmd/deadbolt
+          GOOS=windows GOARCH=amd64 go build -o /dev/null ./cmd/deadbolt
       - run: go build -o deadbolt ./cmd/deadbolt
       - run: ./deadbolt export-html --demo --out site/index.html
       - uses: actions/upload-artifact@v4
