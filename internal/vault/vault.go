@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"hash"
 	"io"
 	"io/fs"
 	"os"
@@ -70,11 +71,16 @@ type Vault struct {
 	keyring *crypto.Keyring
 }
 
-var copyBufPool = sync.Pool{
-	New: func() any {
-		b := make([]byte, 64*1024)
-		return &b
-	},
+type workerScratch struct {
+	buf []byte
+	h   hash.Hash
+}
+
+func newWorkerScratch() *workerScratch {
+	return &workerScratch{
+		buf: make([]byte, 32*1024),
+		h:   sha256.New(),
+	}
 }
 
 // Open initializes the detached vault folders for pol.RepoID.
@@ -144,18 +150,9 @@ func (v *Vault) Snapshot(repoRoot, reason string) (Manifest, error) {
 		if !d.Type().IsRegular() {
 			return nil
 		}
-		info, err := d.Info()
-		if err != nil {
-			return err
-		}
-		if v.policy.MaxBlobBytes > 0 && info.Size() > v.policy.MaxBlobBytes {
-			return nil
-		}
 		candidates = append(candidates, candidateFile{
 			absPath:  p,
 			slashRel: filepath.ToSlash(rel),
-			mode:     uint32(info.Mode().Perm()),
-			size:     info.Size(),
 		})
 		return nil
 	})
@@ -164,18 +161,21 @@ func (v *Vault) Snapshot(repoRoot, reason string) (Manifest, error) {
 	}
 
 	files := make([]FileRecord, len(candidates))
+	keep := make([]bool, len(candidates))
 	if len(candidates) > 0 {
 		workers := min(max(runtime.GOMAXPROCS(0), 1), 8)
 		if len(candidates) < 16 {
 			workers = 1
 		}
 		if workers == 1 {
+			ws := newWorkerScratch()
 			for i, c := range candidates {
-				rec, err := v.captureCandidate(c)
+				rec, ok, err := v.captureCandidate(c, ws)
 				if err != nil {
 					return Manifest{}, err
 				}
 				files[i] = rec
+				keep[i] = ok
 			}
 		} else {
 			jobs := make(chan int, len(candidates))
@@ -191,13 +191,15 @@ func (v *Vault) Snapshot(repoRoot, reason string) (Manifest, error) {
 				wg.Add(1)
 				go func() {
 					defer wg.Done()
+					ws := newWorkerScratch()
 					for i := range jobs {
-						rec, err := v.captureCandidate(candidates[i])
+						rec, ok, err := v.captureCandidate(candidates[i], ws)
 						if err != nil {
 							errOnce.Do(func() { firstErr = err })
 							return
 						}
 						files[i] = rec
+						keep[i] = ok
 					}
 				}()
 			}
@@ -208,10 +210,16 @@ func (v *Vault) Snapshot(repoRoot, reason string) (Manifest, error) {
 		}
 	}
 
+	filtered := files[:0]
 	var totalBytes int64
-	for _, f := range files {
+	for i, f := range files {
+		if !keep[i] {
+			continue
+		}
+		filtered = append(filtered, f)
 		totalBytes += f.Size
 	}
+	files = filtered
 	sort.Slice(files, func(i, j int) bool { return files[i].Path < files[j].Path })
 
 	now := time.Now().UTC()
@@ -240,20 +248,23 @@ func (v *Vault) Snapshot(repoRoot, reason string) (Manifest, error) {
 	return m, nil
 }
 
-func (v *Vault) captureCandidate(c candidateFile) (FileRecord, error) {
-	hash, size, err := hashFileStream(c.absPath)
+func (v *Vault) captureCandidate(c candidateFile, ws *workerScratch) (FileRecord, bool, error) {
+	hashHex, size, mode, err := hashFileStatWithScratch(c.absPath, v.policy.MaxBlobBytes, ws)
 	if err != nil {
-		return FileRecord{}, err
+		return FileRecord{}, false, err
 	}
-	if err := v.storeBlobFromFile(hash, c.absPath, size); err != nil {
-		return FileRecord{}, err
+	if size < 0 {
+		return FileRecord{}, false, nil // skipped (> MaxBlobBytes)
+	}
+	if err := v.storeBlobFromFile(hashHex, c.absPath, size, ws); err != nil {
+		return FileRecord{}, false, err
 	}
 	return FileRecord{
 		Path:   c.slashRel,
-		Mode:   c.mode,
+		Mode:   mode,
 		Size:   size,
-		SHA256: hash,
-	}, nil
+		SHA256: hashHex,
+	}, true, nil
 }
 
 // List returns all valid stored snapshots ordered newest-first.
@@ -297,28 +308,63 @@ func (v *Vault) ListWithIssues() ([]Manifest, []string, error) {
 }
 
 // VerifyManifestBlobs checks every referenced blob exists with expected size.
-// When fullHash is true, each blob is also streamed through SHA-256 verification.
+// When fullHash is true, each blob is also streamed through SHA-256 verification
+// using bounded parallelism and reusable per-worker buffers.
 func (v *Vault) VerifyManifestBlobs(m Manifest, fullHash bool) error {
-	for _, f := range m.Files {
-		if len(f.SHA256) != 64 {
-			return fmt.Errorf("invalid blob hash for %s: %q", f.Path, f.SHA256)
+	if !fullHash || len(m.Files) < 16 {
+		ws := newWorkerScratch()
+		for _, f := range m.Files {
+			if err := v.verifyOneBlob(f, fullHash, ws); err != nil {
+				return err
+			}
 		}
-		p := filepath.Join(v.objects, f.SHA256[:2], f.SHA256)
-		info, err := os.Stat(p)
+		return nil
+	}
+	workers := min(max(runtime.GOMAXPROCS(0), 1), 8)
+	jobs := make(chan int, len(m.Files))
+	for i := range m.Files {
+		jobs <- i
+	}
+	close(jobs)
+	var wg sync.WaitGroup
+	var firstErr error
+	var errOnce sync.Once
+	for w := 0; w < workers; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			ws := newWorkerScratch()
+			for i := range jobs {
+				if err := v.verifyOneBlob(m.Files[i], true, ws); err != nil {
+					errOnce.Do(func() { firstErr = err })
+					return
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	return firstErr
+}
+
+func (v *Vault) verifyOneBlob(f FileRecord, fullHash bool, ws *workerScratch) error {
+	if len(f.SHA256) != 64 {
+		return fmt.Errorf("invalid blob hash for %s: %q", f.Path, f.SHA256)
+	}
+	p := filepath.Join(v.objects, f.SHA256[:2], f.SHA256)
+	info, err := os.Stat(p)
+	if err != nil {
+		return fmt.Errorf("missing blob for %s (%s): %w", f.Path, f.SHA256[:12], err)
+	}
+	if info.Size() != f.Size {
+		return fmt.Errorf("blob size mismatch for %s (%s): got %d want %d", f.Path, f.SHA256[:12], info.Size(), f.Size)
+	}
+	if fullHash {
+		gotHash, _, _, err := hashFileStatWithScratch(p, 0, ws)
 		if err != nil {
-			return fmt.Errorf("missing blob for %s (%s): %w", f.Path, f.SHA256[:12], err)
+			return fmt.Errorf("read blob for %s: %w", f.Path, err)
 		}
-		if info.Size() != f.Size {
-			return fmt.Errorf("blob size mismatch for %s (%s): got %d want %d", f.Path, f.SHA256[:12], info.Size(), f.Size)
-		}
-		if fullHash {
-			gotHash, _, err := hashFileStream(p)
-			if err != nil {
-				return fmt.Errorf("read blob for %s: %w", f.Path, err)
-			}
-			if gotHash != f.SHA256 {
-				return fmt.Errorf("blob SHA-256 corruption for %s (expected %s, got %s)", f.Path, f.SHA256[:12], gotHash[:12])
-			}
+		if gotHash != f.SHA256 {
+			return fmt.Errorf("blob SHA-256 corruption for %s (expected %s, got %s)", f.Path, f.SHA256[:12], gotHash[:12])
 		}
 	}
 	return nil
@@ -516,7 +562,8 @@ func (v *Vault) restoreTarget(targetRoot, id string, dryRun, takePreSnapshot boo
 		res.PreRestoreSnapshotID = pre.ID
 	}
 
-	// Phase 3: apply planned restores atomically per file.
+	// Phase 3: apply planned restores atomically per file and batch parent dir fsync once per unique dir.
+	dirtyDirs := make(map[string]struct{})
 	for _, pf := range plan {
 		res.Restored = append(res.Restored, pf.rec.Path)
 		if dryRun {
@@ -530,6 +577,7 @@ func (v *Vault) restoreTarget(targetRoot, id string, dryRun, takePreSnapshot boo
 			if err := os.Chmod(pf.dst, wantMode); err != nil {
 				return RestoreResult{}, fmt.Errorf("restore mode %s: %w", pf.rec.Path, err)
 			}
+			dirtyDirs[filepath.Dir(pf.dst)] = struct{}{}
 			continue
 		}
 		data, err := v.loadBlob(pf.rec.SHA256)
@@ -539,17 +587,21 @@ func (v *Vault) restoreTarget(targetRoot, id string, dryRun, takePreSnapshot boo
 		if crypto.SHA256Hex(data) != pf.rec.SHA256 {
 			return RestoreResult{}, fmt.Errorf("vault blob corruption detected for %s (%s)", pf.rec.Path, pf.rec.SHA256)
 		}
-		if err := crypto.WriteFileAtomic(pf.dst, data, wantMode); err != nil {
+		if err := crypto.WriteFileAtomicDeferredDirSync(pf.dst, data, wantMode); err != nil {
 			return RestoreResult{}, fmt.Errorf("restore %s: %w", pf.rec.Path, err)
 		}
+		dirtyDirs[filepath.Dir(pf.dst)] = struct{}{}
+	}
+	for dir := range dirtyDirs {
+		crypto.SyncDir(dir)
 	}
 	sort.Strings(res.Restored)
 	return res, nil
 }
 
-func (v *Vault) storeBlobFromFile(hash, srcPath string, expectedSize int64) error {
-	dir := filepath.Join(v.objects, hash[:2])
-	p := filepath.Join(dir, hash)
+func (v *Vault) storeBlobFromFile(hashHex, srcPath string, expectedSize int64, ws *workerScratch) error {
+	dir := filepath.Join(v.objects, hashHex[:2])
+	p := filepath.Join(dir, hashHex)
 	if info, err := os.Stat(p); err == nil {
 		if info.Size() == expectedSize {
 			return nil
@@ -574,16 +626,28 @@ func (v *Vault) storeBlobFromFile(hash, srcPath string, expectedSize int64) erro
 	tmpName := tmp.Name()
 	defer func() { _ = os.Remove(tmpName) }()
 
-	h := sha256.New()
-	bp := copyBufPool.Get().(*[]byte)
-	defer copyBufPool.Put(bp)
-	written, err := io.CopyBuffer(io.MultiWriter(tmp, h), src, *bp)
-	if err != nil {
-		_ = tmp.Close()
-		return err
+	ws.h.Reset()
+	var written int64
+	for {
+		n, rerr := src.Read(ws.buf)
+		if n > 0 {
+			ws.h.Write(ws.buf[:n])
+			if _, werr := tmp.Write(ws.buf[:n]); werr != nil {
+				_ = tmp.Close()
+				return werr
+			}
+			written += int64(n)
+		}
+		if rerr == io.EOF {
+			break
+		}
+		if rerr != nil {
+			_ = tmp.Close()
+			return rerr
+		}
 	}
-	gotHash := hex.EncodeToString(h.Sum(nil))
-	if written != expectedSize || gotHash != hash {
+	gotHash := hex.EncodeToString(ws.h.Sum(nil))
+	if written != expectedSize || gotHash != hashHex {
 		_ = tmp.Close()
 		return fmt.Errorf("file changed during snapshot capture: %s", srcPath)
 	}
@@ -598,40 +662,60 @@ func (v *Vault) storeBlobFromFile(hash, srcPath string, expectedSize int64) erro
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	if err := os.Rename(tmpName, p); err != nil {
-		return err
-	}
-	return nil
+	return os.Rename(tmpName, p)
 }
 
-func (v *Vault) loadBlob(hash string) ([]byte, error) {
-	if len(hash) != 64 {
-		return nil, fmt.Errorf("invalid blob hash %q", hash)
+func (v *Vault) loadBlob(hashHex string) ([]byte, error) {
+	if len(hashHex) != 64 {
+		return nil, fmt.Errorf("invalid blob hash %q", hashHex)
 	}
-	p := filepath.Join(v.objects, hash[:2], hash)
+	p := filepath.Join(v.objects, hashHex[:2], hashHex)
 	f, err := os.Open(p)
 	if err != nil {
-		return nil, fmt.Errorf("open blob %s: %w", hash, err)
+		return nil, fmt.Errorf("open blob %s: %w", hashHex, err)
 	}
 	defer func() { _ = f.Close() }()
 	return io.ReadAll(f)
 }
 
 func hashFileStream(path string) (string, int64, error) {
+	ws := newWorkerScratch()
+	h, n, _, err := hashFileStatWithScratch(path, 0, ws)
+	return h, n, err
+}
+
+// hashFileStatWithScratch avoids os.File.WriteTo / io.copyBuffer 32 KB per-call allocations
+// by using a tight Read -> Hash loop over the worker's reusable slice and hash.Hash.
+func hashFileStatWithScratch(path string, maxBytes int64, ws *workerScratch) (string, int64, uint32, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return "", 0, err
+		return "", 0, 0, err
 	}
 	defer func() { _ = f.Close() }()
 
-	h := sha256.New()
-	bp := copyBufPool.Get().(*[]byte)
-	defer copyBufPool.Put(bp)
-	n, err := io.CopyBuffer(h, f, *bp)
+	info, err := f.Stat()
 	if err != nil {
-		return "", 0, err
+		return "", 0, 0, err
 	}
-	return hex.EncodeToString(h.Sum(nil)), n, nil
+	if maxBytes > 0 && info.Size() > maxBytes {
+		return "", -1, 0, nil
+	}
+	ws.h.Reset()
+	var total int64
+	for {
+		n, rerr := f.Read(ws.buf)
+		if n > 0 {
+			ws.h.Write(ws.buf[:n])
+			total += int64(n)
+		}
+		if rerr == io.EOF {
+			break
+		}
+		if rerr != nil {
+			return "", 0, 0, rerr
+		}
+	}
+	return hex.EncodeToString(ws.h.Sum(nil)), total, uint32(info.Mode().Perm()), nil
 }
 
 func (v *Vault) shouldIgnoreDir(name string) bool {
