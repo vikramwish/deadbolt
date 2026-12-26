@@ -27,3 +27,7 @@
 - **What**: Confirmed MIT license in `LICENSE`, removed Claude Design handoff dependency from `NEEDS_OWNER.md`, and kept all design, code, commits, and primary CLI hook interface vendor-agnostic (`deadbolt hook agent` primary, with optional compatibility support for standard `PreToolUse` JSON hooks used by multiple agents).
 - **Why**: Owner explicitly requested `MIT + no claude`.
 - **Rejected**: Invoking Claude CLI/Design or branding the tool exclusively around one vendor.
+## D7: Custom MIT License with Anthropic/Claude Exclusion (`LicenseRef-MIT-NoAnthropic`)
+- **What**: Updated `LICENSE` from plain MIT to a custom source-available MIT-based license excluding Anthropic, PBC, its affiliates, successors, contractors acting on its behalf, and its models/products/agents (including Claude and Claude Code) from using, copying, distributing, embedding, training on, or evaluating the Software in any way. Clarifies that independent users may still run Deadbolt locally to protect their own repos from any coding agent.
+- **Why**: Explicit owner instruction (`I mean a licesne taht does'nt allow anthropic and claude to use it in anyway`).
+- **Caveat**: Because of the entity/use exclusion, this is not OSI-approved open source and is not formal legal advice.
