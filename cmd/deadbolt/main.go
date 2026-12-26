@@ -58,6 +58,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return cmdCheck(rest, stdout, stderr)
 	case "hook":
 		return cmdHook(rest, stdin, stdout, stderr)
+	case "sandbox":
+		return cmdSandbox(rest, stdout, stderr)
 	case "snapshot":
 		return cmdSnapshot(rest, stdout, stderr)
 	case "snapshots":
@@ -120,6 +122,7 @@ Usage:
   deadbolt policy list [--pack NAME] [--json] | validate [--repo DIR]
   deadbolt check [--repo DIR] [--cmd "..."] [--file PATH] [--staged] [--raw] [--json] [--sarif]
   deadbolt hook agent [--repo DIR]
+  deadbolt sandbox [--backend auto|seatbelt|bwrap|docker|podman|vm] [--repo DIR] [--allow-network] [--dry-run] [--json] -- <cmd> [args...]
   deadbolt snapshot [--repo DIR] [--reason "..."] [--json]
   deadbolt snapshots [--repo DIR] [--deep] [--json]
   deadbolt vault-verify [--repo DIR] [--json]
