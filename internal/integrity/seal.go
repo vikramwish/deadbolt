@@ -309,12 +309,16 @@ func collectSealedFiles(repoRoot string, pol config.Policy) ([]SealedFile, error
 				if dirRel != "." {
 					slashRel = dirRel + "/" + e.Name()
 				}
+				if _, already := seenLiteral[slashRel]; already {
+					continue
+				}
 				if strings.HasSuffix(slashRel, ".sample") && strings.HasPrefix(slashRel, ".git/hooks/") {
 					continue
 				}
 				if !matchesAnyCleanGlob(globs, slashRel) {
 					continue
 				}
+				seenLiteral[slashRel] = struct{}{}
 				sf, serr := sealOneFile(filepath.Join(absDir, e.Name()), slashRel, h, buf[:])
 				if serr != nil {
 					return nil, serr

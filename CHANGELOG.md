@@ -1,0 +1,26 @@
+# Changelog
+
+All notable changes to Deadbolt are documented in this file.
+
+## v0.2.0 (2026-12-26)
+### Security & Correctness
+- Fixed 12 empirically reproduced defects across seal permission checks (`INV-SEAL-MODE`), strict Ed25519 `key_id` enforcement (`INV-KEY-PIN`), cross-repo ledger transplant rejection (`INV-LEDGER-REPO`), fail-loud ledger/snapshot error handling (`INV-LEDGER-WRITE`), truncated blob repair (`INV-BLOB-REPAIR`), pre-validated atomic restores with `--dest DIR` and permission-mode restoration (`INV-VAULT-BLOB`, `INV-RESTORE-EXACT`), ledger-anchored `remote-check` (`INV-REMOTE-ANCHOR`), atomic bundle creation, missing-keyring `bundle-verify`, absolute/parent-relative self-protection (`INV-SELF-PATH`), linked worktree and packed-ref support (`INV-WORKTREE`), and honest UI remote verification (`INV-UI-HONEST`).
+- Added signed monotonic `ledger.head` anchor and `deadbolt anchor export|verify` to detect complete ledger deletion and rollback truncation.
+- Added overlapping seal-glob deduplication (`internal/integrity/seal.go`).
+- Added 3 new policy rules (27 total): `fs.truncate-source`, `git.push-repo-flag`, and `evasion.xargs-rm`, plus protection for `ledger.head` and `*.anchor.json`.
+- Added native Windows `LockFileEx`/`UnlockFileEx` cross-process locking (`internal/ledger/lock_windows.go`, zero third-party deps).
+
+### Features
+- Added SARIF 2.1.0 CI output via `deadbolt check --sarif` and `deadbolt verify --sarif`.
+- Added `deadbolt snapshots --deep`, `deadbolt vault-verify`, and safe `deadbolt vault-prune --keep N --dry-run|--yes` (refuses pruning if any manifest is corrupt).
+- Added stdlib-only assurance harness (`internal/harness`) with 16-combo four-layer matrix, independent reference model, bounded sequences, seeded state machines, fuzzers, and benchmarks (`scripts/fault-matrix.sh`).
+
+### Performance (Apple M4, Go 1.24)
+- `SealVerify_LargeTree` (500 files): **1.280 ms → 0.106 ms (12.1× faster)**, **16.0× fewer allocs**; held-out 2,000-file repo runs in **0.119 ms** (`O(1)`).
+- `LedgerAppendBatch_50`: **2.93 ms total (0.059 ms/entry, 135.7×/entry)** with one atomic `fsync`.
+- `LedgerAppend_3000Existing`: **7.54 MB → 10.5 KB (721× less memory)**, **18,476 → 37 allocs (499× fewer)**.
+- `VaultSnapshot_LargeFiles_NoChange` (32 MiB): **20.00 ms → 8.18 ms (2.44× faster)**, **33.66 MB → 56.7 KB (594× less heap)**.
+- `VaultRestore_SmallFiles_Full`: **80.58 ms → 45.23 ms (1.78× faster)** even with added full SHA-256 pre-verification, mode restoration, and directory `fsync`.
+
+## v0.1.0 (2026-12-26)
+- Initial MVP release: zero-dependency Go CLI, 24 policy rules, detached vault, seals, remote drift detection, offline bundles, tamper-evident ledger, embedded `127.0.0.1` forensics workbench, and standalone HTML demo under `LicenseRef-MIT-NoAnthropic`.

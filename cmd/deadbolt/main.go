@@ -54,6 +54,10 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return cmdSnapshot(rest, stdout, stderr)
 	case "snapshots":
 		return cmdSnapshots(rest, stdout, stderr)
+	case "vault-verify":
+		return cmdVaultVerify(rest, stdout, stderr)
+	case "vault-prune":
+		return cmdVaultPrune(rest, stdout, stderr)
 	case "diff":
 		return cmdDiff(rest, stdout, stderr)
 	case "restore":
@@ -96,6 +100,8 @@ Usage:
   deadbolt hook agent [--repo DIR]
   deadbolt snapshot [--repo DIR] [--reason "..."] [--json]
   deadbolt snapshots [--repo DIR] [--deep] [--json]
+  deadbolt vault-verify [--repo DIR] [--json]
+  deadbolt vault-prune [--repo DIR] --keep N [--dry-run|--yes] [--json]
   deadbolt diff [--repo DIR] <snapshot-id> [--json]
   deadbolt restore [--repo DIR] [--dest DIR] <snapshot-id> [--dry-run] [--yes] [--json]
   deadbolt seal [--repo DIR] [--json]
@@ -452,6 +458,7 @@ func cmdSnapshots(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("snapshots", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	repoFlag := fs.String("repo", "", "repository directory")
+	deep := fs.Bool("deep", false, "verify full SHA-256 of every blob (catches same-length bit-rot)")
 	asJSON := fs.Bool("json", false, "JSON output")
 	if err := fs.Parse(args); err != nil {
 		return 1
@@ -461,7 +468,13 @@ func cmdSnapshots(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
-	snaps, issues, err := ctx.vault.ListWithIssues()
+	var snaps []vault.Manifest
+	var issues []string
+	if *deep {
+		snaps, issues, err = ctx.vault.ListDeep()
+	} else {
+		snaps, issues, err = ctx.vault.ListWithIssues()
+	}
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
@@ -486,6 +499,84 @@ func cmdSnapshots(args []string, stdout, stderr io.Writer) int {
 	if len(issues) > 0 {
 		return 2
 	}
+	return 0
+}
+
+func cmdVaultVerify(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("vault-verify", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	repoFlag := fs.String("repo", "", "repository directory")
+	asJSON := fs.Bool("json", false, "JSON output")
+	if err := fs.Parse(args); err != nil {
+		return 1
+	}
+	ctx, err := openContext(*repoFlag)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	snaps, issues, err := ctx.vault.ListDeep()
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	if *asJSON {
+		_ = json.NewEncoder(stdout).Encode(map[string]any{"valid": len(issues) == 0, "verified_snapshots": len(snaps), "issues": issues})
+	} else if len(issues) == 0 {
+		fmt.Fprintf(stdout, "VAULT_INTACT: %d snapshot(s) and all referenced blob SHA-256 hashes verified\n", len(snaps))
+	} else {
+		for _, iss := range issues {
+			fmt.Fprintf(stderr, "CORRUPT_SNAPSHOT %s\n", iss)
+		}
+	}
+	if len(issues) > 0 {
+		return 2
+	}
+	return 0
+}
+
+func cmdVaultPrune(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("vault-prune", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	repoFlag := fs.String("repo", "", "repository directory")
+	keep := fs.Int("keep", 10, "number of newest snapshots to retain")
+	dryRun := fs.Bool("dry-run", false, "preview pruned snapshots and blobs without deleting")
+	yes := fs.Bool("yes", false, "confirm deletion of old snapshots and unreferenced blobs")
+	asJSON := fs.Bool("json", false, "JSON output")
+	if err := fs.Parse(args); err != nil {
+		return 1
+	}
+	if !*dryRun && !*yes {
+		fmt.Fprintln(stderr, "pass --dry-run to preview or --yes to apply vault prune")
+		return 1
+	}
+	ctx, err := openContext(*repoFlag)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	res, err := ctx.vault.Prune(*keep, *dryRun)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	if !*dryRun {
+		if _, lerr := ctx.ledger.Append(ledger.Input{
+			EventType: ledger.EventSnapshot,
+			Decision:  ledger.DecisionInfo,
+			Tool:      "CLI",
+			Summary:   fmt.Sprintf("Pruned %d snapshots and %d unreferenced blobs (%d bytes reclaimed)", len(res.PrunedSnapshots), res.RemovedBlobs, res.ReclaimedBytes),
+		}); lerr != nil {
+			fmt.Fprintf(stderr, "prune completed, but audit ledger append failed: %v\n", lerr)
+			return 1
+		}
+	}
+	if *asJSON {
+		_ = json.NewEncoder(stdout).Encode(res)
+		return 0
+	}
+	fmt.Fprintf(stdout, "Prune (dry_run=%v): kept=%d, pruned=%d snapshots, removed=%d blobs (%d bytes)\n",
+		res.DryRun, res.KeptSnapshots, len(res.PrunedSnapshots), res.RemovedBlobs, res.ReclaimedBytes)
 	return 0
 }
 

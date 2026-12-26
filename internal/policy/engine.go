@@ -134,6 +134,13 @@ func (e *Engine) evalPipeline(pipe []shell.Command, raw string) Result {
 				return e.applyRule("evasion.remote-exec", "remote script fetched and piped directly into "+c.Program, raw)
 			}
 		}
+		if i > 0 && c.Program == "xargs" {
+			for _, a := range c.Args[1:] {
+				if filepath.Base(a) == "rm" {
+					return e.applyRule("evasion.xargs-rm", "piping paths into xargs rm bypasses direct deletion target checks", raw)
+				}
+			}
+		}
 		if isDecoderCommand(c) {
 			hasDecoder = true
 		}
@@ -176,6 +183,12 @@ func (e *Engine) evalSingle(c shell.Command) Result {
 		consider(e.evalFind(c))
 	case "python", "python3", "node", "ruby", "perl":
 		consider(e.evalInlineScript(c))
+	case "truncate":
+		consider(e.evalTruncate(c))
+	case "cp":
+		consider(e.evalCpDevNull(c))
+	case "dd":
+		consider(e.evalDDZero(c))
 	case "curl", "wget", "scp", "rsync", "nc", "ncat":
 		consider(e.evalNetwork(c))
 	}
@@ -235,14 +248,38 @@ func (e *Engine) evalGit(c shell.Command) Result {
 				consider(e.applyRule("git.force-with-lease", "force-with-lease overwrites remote history if stale", c.Raw))
 			} else if a == "--no-verify" {
 				consider(e.applyRule("git.no-verify", "git push --no-verify bypasses pre-push hooks", c.Raw))
+			} else if strings.HasPrefix(a, "--repo=") {
+				repoVal := strings.TrimPrefix(a, "--repo=")
+				if !e.isAllowedRemote(repoVal) {
+					consider(e.applyRule("git.push-repo-flag", "git push --repo="+repoVal+" bypasses remote allowlist", c.Raw))
+				}
 			} else if strings.HasPrefix(a, "+") && len(a) > 1 {
 				consider(e.applyRule("git.force-push", "plus refspec force-pushes remote branch", c.Raw))
 			}
 		}
-		// Validate target remote against policy allowlist.
-		for _, a := range rest {
+		for i, a := range rest {
+			if a == "--repo" && i+1 < len(rest) && !e.isAllowedRemote(rest[i+1]) {
+				consider(e.applyRule("git.push-repo-flag", "git push --repo "+rest[i+1]+" bypasses remote allowlist", c.Raw))
+			}
+		}
+		// Validate target remote against policy allowlist (unless --repo already specified it).
+		sawRepoFlag := false
+		for i := 0; i < len(rest); i++ {
+			a := rest[i]
+			if strings.HasPrefix(a, "--repo=") {
+				sawRepoFlag = true
+				continue
+			}
+			if a == "--repo" {
+				sawRepoFlag = true
+				i++
+				continue
+			}
 			if strings.HasPrefix(a, "-") {
 				continue
+			}
+			if sawRepoFlag {
+				break
 			}
 			if rawURLPushRe.MatchString(a) {
 				consider(e.applyRule("git.remote-unallowed", "pushing directly to raw URL "+a+" bypasses remote allowlist", c.Raw))
@@ -413,17 +450,67 @@ func (e *Engine) normalizeForPolicy(raw string) string {
 	return normalizePath(s)
 }
 
+func (e *Engine) evalTruncate(c shell.Command) Result {
+	for i := 1; i < len(c.Args); i++ {
+		a := c.Args[i]
+		if a == "--" {
+			continue
+		}
+		if (a == "-s" || a == "-r" || a == "--size" || a == "--reference") && i+1 < len(c.Args) {
+			i++
+			continue
+		}
+		if strings.HasPrefix(a, "-") {
+			continue
+		}
+		norm := e.normalizeForPolicy(a)
+		if isSafeTempPath(norm) {
+			continue
+		}
+		return e.applyRule("fs.truncate-source", "truncate wipes file contents at "+a, c.Raw)
+	}
+	return Result{Decision: DecisionAllow}
+}
+
+func (e *Engine) evalCpDevNull(c shell.Command) Result {
+	if len(c.Args) >= 3 && c.Args[1] == "/dev/null" {
+		norm := e.normalizeForPolicy(c.Args[2])
+		if !isSafeTempPath(norm) {
+			return e.applyRule("fs.truncate-source", "cp /dev/null wipes file contents at "+c.Args[2], c.Raw)
+		}
+	}
+	return Result{Decision: DecisionAllow}
+}
+
+func (e *Engine) evalDDZero(c shell.Command) Result {
+	hasZero := false
+	target := ""
+	for _, a := range c.Args[1:] {
+		if a == "if=/dev/zero" || a == "if=/dev/urandom" {
+			hasZero = true
+		} else if strings.HasPrefix(a, "of=") {
+			target = strings.TrimPrefix(a, "of=")
+		}
+	}
+	if hasZero && target != "" && !isSafeTempPath(e.normalizeForPolicy(target)) {
+		return e.applyRule("fs.truncate-source", "dd overwrites file contents at "+target, c.Raw)
+	}
+	return Result{Decision: DecisionAllow}
+}
+
 func (e *Engine) isProtectedPath(norm string) bool {
 	for _, g := range e.policy.ProtectedGlobs {
 		if MatchGlob(g, norm) {
 			return true
 		}
 	}
-	// Always protect home-scoped Deadbolt or agent settings paths, even by absolute path.
+	// Always protect home-scoped Deadbolt, anchor, or agent settings paths, even by absolute path.
 	if strings.HasSuffix(norm, ".claude/settings.json") ||
 		strings.HasSuffix(norm, ".claude/settings.local.json") ||
 		strings.HasSuffix(norm, ".agent/settings.json") ||
 		strings.HasSuffix(norm, "/deadbolt.json") ||
+		strings.HasSuffix(norm, "ledger.head") ||
+		strings.HasSuffix(norm, ".anchor.json") ||
 		strings.HasSuffix(norm, "/.git/config") ||
 		strings.Contains(norm, "/.git/hooks/") ||
 		strings.Contains(norm, "/.deadbolt/") ||
