@@ -146,3 +146,38 @@ func TestLedgerConcurrentAppendsStayIntact(t *testing.T) {
 		t.Fatalf("expected valid ledger with %d entries, got %+v", workers*perWorker, report)
 	}
 }
+
+func TestLedgerAppendBatchVerifiesIdentically(t *testing.T) {
+	home := t.TempDir()
+	kr, err := crypto.LoadOrCreateKeyring(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := ledger.Open(home, "repo-batch", kr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Append(ledger.Input{EventType: ledger.EventSnapshot, Decision: ledger.DecisionInfo, Summary: "seed"}); err != nil {
+		t.Fatal(err)
+	}
+	batch := make([]ledger.Input, 50)
+	for i := range batch {
+		batch[i] = ledger.Input{
+			EventType: ledger.EventDecision,
+			Decision:  ledger.DecisionAllow,
+			Tool:      "Bash",
+			Summary:   fmt.Sprintf("batch-%d", i),
+		}
+	}
+	entries, err := store.AppendBatch(batch)
+	if err != nil {
+		t.Fatalf("AppendBatch failed: %v", err)
+	}
+	if len(entries) != 50 || entries[0].Seq != 2 || entries[49].Seq != 51 {
+		t.Fatalf("unexpected batch sequence range: len=%d first=%d last=%d", len(entries), entries[0].Seq, entries[49].Seq)
+	}
+	rep, err := store.Verify()
+	if err != nil || !rep.Valid || rep.Count != 51 {
+		t.Fatalf("expected intact 51-entry ledger after AppendBatch, got %+v err=%v", rep, err)
+	}
+}

@@ -3,6 +3,8 @@ package ledger
 import (
 	"bufio"
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -139,7 +141,14 @@ func ComputeHash(e Entry) string {
 		KeyID:     e.KeyID,
 	}
 	raw, _ := json.Marshal(payload)
-	return crypto.SHA256Hex([]byte(e.PrevHash + "\n" + string(raw)))
+	h := sha256.New()
+	_, _ = io.WriteString(h, e.PrevHash)
+	_, _ = h.Write([]byte{'\n'})
+	_, _ = h.Write(raw)
+	var sum [32]byte
+	var hexOut [64]byte
+	hex.Encode(hexOut[:], h.Sum(sum[:0]))
+	return string(hexOut[:])
 }
 
 func (s *Store) withLock(fn func() error) error {
@@ -162,43 +171,67 @@ func (s *Store) withLock(fn func() error) error {
 }
 
 // Append chains, signs, and durably appends a new entry to ledger.jsonl in O(1) time
-// by reading and validating only the tail record from EOF under the exclusive lock.
+// using a single O_RDWR|O_APPEND file descriptor and a stack-allocated 4 KB tail buffer.
 func (s *Store) Append(in Input) (Entry, error) {
-	var out Entry
+	entries, err := s.AppendBatch([]Input{in})
+	if err != nil {
+		return Entry{}, err
+	}
+	return entries[0], nil
+}
+
+// AppendBatch chains, signs, and durably appends all inputs under one lock, one tail read,
+// one buffered write, and one fsync — preserving identical per-entry hashes and Ed25519
+// signatures while amortizing disk-flush latency across the batch.
+func (s *Store) AppendBatch(inputs []Input) ([]Entry, error) {
+	if len(inputs) == 0 {
+		return []Entry{}, nil
+	}
+	out := make([]Entry, len(inputs))
 	err := s.withLock(func() error {
-		prevSeq, prevHash, err := s.readTailFastUnlocked()
-		if err != nil {
-			return err
-		}
-		entry := Entry{
-			Seq:       prevSeq + 1,
-			Timestamp: time.Now().UTC().Format(time.RFC3339Nano),
-			RepoID:    s.repoID,
-			EventType: in.EventType,
-			Decision:  in.Decision,
-			Tool:      in.Tool,
-			RuleID:    in.RuleID,
-			Severity:  in.Severity,
-			Summary:   in.Summary,
-			Target:    in.Target,
-			Detail:    in.Detail,
-			PrevHash:  prevHash,
-			KeyID:     s.keyring.KeyID,
-		}
-		entry.EntryHash = ComputeHash(entry)
-		entry.Signature = s.keyring.SignHex(entry.EntryHash)
-
-		line, err := json.Marshal(entry)
-		if err != nil {
-			return fmt.Errorf("marshal entry: %w", err)
-		}
-		line = append(line, '\n')
-
-		f, err := os.OpenFile(s.path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+		f, err := os.OpenFile(s.path, os.O_CREATE|os.O_RDWR|os.O_APPEND, 0o600)
 		if err != nil {
 			return fmt.Errorf("open ledger: %w", err)
 		}
-		if _, err := f.Write(line); err != nil {
+		prevSeq, prevHash, err := s.readTailFromFile(f)
+		if err != nil {
+			_ = f.Close()
+			return err
+		}
+
+		var buf bytes.Buffer
+		buf.Grow(len(inputs) * 512)
+		now := time.Now().UTC().Format(time.RFC3339Nano)
+		for i, in := range inputs {
+			entry := Entry{
+				Seq:       prevSeq + i + 1,
+				Timestamp: now,
+				RepoID:    s.repoID,
+				EventType: in.EventType,
+				Decision:  in.Decision,
+				Tool:      in.Tool,
+				RuleID:    in.RuleID,
+				Severity:  in.Severity,
+				Summary:   in.Summary,
+				Target:    in.Target,
+				Detail:    in.Detail,
+				PrevHash:  prevHash,
+				KeyID:     s.keyring.KeyID,
+			}
+			entry.EntryHash = ComputeHash(entry)
+			entry.Signature = s.keyring.SignHex(entry.EntryHash)
+			line, merr := json.Marshal(entry)
+			if merr != nil {
+				_ = f.Close()
+				return fmt.Errorf("marshal entry: %w", merr)
+			}
+			buf.Write(line)
+			buf.WriteByte('\n')
+			out[i] = entry
+			prevHash = entry.EntryHash
+		}
+
+		if _, err := f.Write(buf.Bytes()); err != nil {
 			_ = f.Close()
 			return fmt.Errorf("write ledger: %w", err)
 		}
@@ -209,24 +242,15 @@ func (s *Store) Append(in Input) (Entry, error) {
 		if err := f.Close(); err != nil {
 			return fmt.Errorf("close ledger: %w", err)
 		}
-		out = entry
 		return nil
 	})
 	return out, err
 }
 
-// readTailFastUnlocked reads only the last non-empty JSONL line by seeking backwards from EOF,
-// validating JSON syntax, RepoID, EntryHash, KeyID, and Ed25519 signature before chaining onto it.
-func (s *Store) readTailFastUnlocked() (int, string, error) {
-	f, err := os.Open(s.path)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return 0, GenesisHash, nil
-		}
-		return 0, "", fmt.Errorf("open ledger: %w", err)
-	}
-	defer func() { _ = f.Close() }()
-
+// readTailFromFile reads only the last non-empty JSONL line using a 4 KB stack buffer
+// (growing only if the final entry exceeds 4 KB), validating syntax, RepoID, EntryHash,
+// KeyID, and Ed25519 signature before chaining onto it.
+func (s *Store) readTailFromFile(f *os.File) (int, string, error) {
 	info, err := f.Stat()
 	if err != nil {
 		return 0, "", fmt.Errorf("stat ledger: %w", err)
@@ -235,54 +259,67 @@ func (s *Store) readTailFastUnlocked() (int, string, error) {
 		return 0, GenesisHash, nil
 	}
 
-	const initialChunk = 64 * 1024
 	const maxLine = 4 * 1024 * 1024
-	end := info.Size()
-	chunkSize := int64(initialChunk)
-
-	// Skip trailing whitespace/newlines at EOF first.
-	for end > 0 {
-		readSize := min(end, int64(256))
-		start := end - readSize
-		buf := make([]byte, readSize)
-		if _, err := f.ReadAt(buf, start); err != nil && err != io.EOF {
-			return 0, "", fmt.Errorf("read ledger tail whitespace: %w", err)
-		}
-		trimmed := bytes.TrimRight(buf, " \t\r\n")
-		if len(trimmed) > 0 {
-			end = start + int64(len(trimmed))
-			break
-		}
-		end = start
+	var stackBuf [4096]byte
+	readSize := min(info.Size(), int64(len(stackBuf)))
+	start := info.Size() - readSize
+	n, err := f.ReadAt(stackBuf[:readSize], start)
+	if err != nil && err != io.EOF {
+		return 0, "", fmt.Errorf("read ledger tail: %w", err)
 	}
-	if end == 0 {
-		return 0, "", fmt.Errorf("ledger contains only whitespace (corrupt)")
-	}
+	trimmed := bytes.TrimRight(stackBuf[:n], " \t\r\n")
 
 	var tailLine []byte
-	for {
-		if chunkSize > maxLine {
-			chunkSize = maxLine
+	if len(trimmed) > 0 {
+		if nl := bytes.LastIndexByte(trimmed, '\n'); nl >= 0 {
+			tailLine = bytes.TrimSpace(trimmed[nl+1:])
+		} else if start == 0 {
+			tailLine = bytes.TrimSpace(trimmed)
 		}
-		readSize := min(end, chunkSize)
-		start := end - readSize
-		buf := make([]byte, readSize)
-		if _, err := f.ReadAt(buf, start); err != nil && err != io.EOF {
-			return 0, "", fmt.Errorf("read ledger tail: %w", err)
+	}
+
+	if tailLine == nil {
+		// Rare fallback: trailing whitespace > 4 KB or final line > 4 KB.
+		end := info.Size()
+		for end > 0 {
+			rs := min(end, int64(len(stackBuf)))
+			st := end - rs
+			rn, rerr := f.ReadAt(stackBuf[:rs], st)
+			if rerr != nil && rerr != io.EOF {
+				return 0, "", fmt.Errorf("read ledger tail whitespace: %w", rerr)
+			}
+			tr := bytes.TrimRight(stackBuf[:rn], " \t\r\n")
+			if len(tr) > 0 {
+				end = st + int64(len(tr))
+				break
+			}
+			end = st
 		}
-		nl := bytes.LastIndexByte(buf, '\n')
-		if nl >= 0 {
-			tailLine = bytes.TrimSpace(buf[nl+1:])
-			break
+		if end == 0 {
+			return 0, "", fmt.Errorf("ledger contains only whitespace (corrupt)")
 		}
-		if start == 0 {
-			tailLine = bytes.TrimSpace(buf)
-			break
+		for chunkSize := int64(64 * 1024); ; chunkSize *= 2 {
+			if chunkSize > maxLine {
+				chunkSize = maxLine
+			}
+			rs := min(end, chunkSize)
+			st := end - rs
+			buf := make([]byte, rs)
+			if _, rerr := f.ReadAt(buf, st); rerr != nil && rerr != io.EOF {
+				return 0, "", fmt.Errorf("read ledger tail: %w", rerr)
+			}
+			if nl := bytes.LastIndexByte(buf, '\n'); nl >= 0 {
+				tailLine = bytes.TrimSpace(buf[nl+1:])
+				break
+			}
+			if st == 0 {
+				tailLine = bytes.TrimSpace(buf)
+				break
+			}
+			if chunkSize >= maxLine {
+				return 0, "", fmt.Errorf("ledger tail line exceeds %d bytes", maxLine)
+			}
 		}
-		if chunkSize >= maxLine {
-			return 0, "", fmt.Errorf("ledger tail line exceeds %d bytes", maxLine)
-		}
-		chunkSize *= 2
 	}
 
 	var last Entry

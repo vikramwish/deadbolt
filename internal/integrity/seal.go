@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"hash"
 	"io"
 	"io/fs"
 	"os"
@@ -237,49 +238,129 @@ func collectSealedFiles(repoRoot string, pol config.Policy) ([]SealedFile, error
 		return nil, err
 	}
 	cleanGlobs := make([]string, len(pol.SealGlobs))
+	useFastExact := true
 	for i, g := range pol.SealGlobs {
-		cleanGlobs[i] = strings.TrimPrefix(path.Clean(filepath.ToSlash(g)), "./")
+		cg := strings.TrimPrefix(path.Clean(filepath.ToSlash(g)), "./")
+		cleanGlobs[i] = cg
+		if strings.Contains(cg, "**") {
+			useFastExact = false
+			continue
+		}
+		gDir := path.Dir(cg)
+		if strings.ContainsAny(gDir, "*?[") {
+			useFastExact = false
+		}
 	}
 
+	h := sha256.New()
+	var buf [32 * 1024]byte
 	var files []SealedFile
-	err = filepath.WalkDir(absRoot, func(p string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		rel, err := filepath.Rel(absRoot, p)
-		if err != nil || rel == "." {
-			return err
-		}
-		slashRel := filepath.ToSlash(rel)
-		if d.IsDir() {
-			name := d.Name()
-			if name != ".git" && name != ".github" && name != ".claude" && slices.Contains(pol.IgnoreDirs, name) {
-				return filepath.SkipDir
+
+	if useFastExact {
+		// Split exact directories into literal filenames (direct open, zero readdir/sort/match)
+		// vs directories containing wildcard filename globs (single os.ReadDir per dir).
+		seenLiteral := make(map[string]struct{}, len(cleanGlobs))
+		literalPaths := make([]string, 0, len(cleanGlobs))
+		wildcardDirGlobs := make(map[string][]string, 4)
+		for _, cg := range cleanGlobs {
+			if strings.ContainsAny(cg, "*?[") {
+				d := path.Dir(cg)
+				wildcardDirGlobs[d] = append(wildcardDirGlobs[d], cg)
+			} else if _, dup := seenLiteral[cg]; !dup {
+				seenLiteral[cg] = struct{}{}
+				literalPaths = append(literalPaths, cg)
 			}
-			// Prune directories that cannot possibly contain any match for SealGlobs.
-			if !canDirMatchAnyGlob(cleanGlobs, slashRel) {
-				return filepath.SkipDir
+		}
+		for _, slashRel := range literalPaths {
+			absPath := filepath.Join(absRoot, filepath.FromSlash(slashRel))
+			linfo, lerr := os.Lstat(absPath)
+			if lerr != nil {
+				if os.IsNotExist(lerr) || strings.Contains(lerr.Error(), "not a directory") {
+					continue
+				}
+				return nil, lerr
 			}
-			return nil
+			if linfo.IsDir() || linfo.Mode()&os.ModeSymlink != 0 || !linfo.Mode().IsRegular() {
+				continue
+			}
+			sf, serr := sealOneFile(absPath, slashRel, h, buf[:])
+			if serr != nil {
+				return nil, serr
+			}
+			files = append(files, sf)
 		}
-		if !d.Type().IsRegular() {
-			return nil
+		for dirRel, globs := range wildcardDirGlobs {
+			absDir := absRoot
+			if dirRel != "." {
+				absDir = filepath.Join(absRoot, filepath.FromSlash(dirRel))
+			}
+			entries, rerr := os.ReadDir(absDir)
+			if rerr != nil {
+				if os.IsNotExist(rerr) || strings.Contains(rerr.Error(), "not a directory") {
+					continue
+				}
+				return nil, rerr
+			}
+			for _, e := range entries {
+				if e.IsDir() || e.Type()&os.ModeSymlink != 0 || !e.Type().IsRegular() {
+					continue
+				}
+				slashRel := e.Name()
+				if dirRel != "." {
+					slashRel = dirRel + "/" + e.Name()
+				}
+				if strings.HasSuffix(slashRel, ".sample") && strings.HasPrefix(slashRel, ".git/hooks/") {
+					continue
+				}
+				if !matchesAnyCleanGlob(globs, slashRel) {
+					continue
+				}
+				sf, serr := sealOneFile(filepath.Join(absDir, e.Name()), slashRel, h, buf[:])
+				if serr != nil {
+					return nil, serr
+				}
+				files = append(files, sf)
+			}
 		}
-		if !matchesAnyCleanGlob(cleanGlobs, slashRel) {
+	} else {
+		err = filepath.WalkDir(absRoot, func(p string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			rel, err := filepath.Rel(absRoot, p)
+			if err != nil || rel == "." {
+				return err
+			}
+			slashRel := filepath.ToSlash(rel)
+			if d.IsDir() {
+				name := d.Name()
+				if name != ".git" && name != ".github" && name != ".claude" && slices.Contains(pol.IgnoreDirs, name) {
+					return filepath.SkipDir
+				}
+				if !canDirMatchAnyGlob(cleanGlobs, slashRel) {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			if !d.Type().IsRegular() {
+				return nil
+			}
+			if !matchesAnyCleanGlob(cleanGlobs, slashRel) {
+				return nil
+			}
+			if strings.HasSuffix(slashRel, ".sample") && strings.HasPrefix(slashRel, ".git/hooks/") {
+				return nil
+			}
+			sf, err := sealOneFile(p, slashRel, h, buf[:])
+			if err != nil {
+				return err
+			}
+			files = append(files, sf)
 			return nil
-		}
-		if strings.HasSuffix(slashRel, ".sample") && strings.HasPrefix(slashRel, ".git/hooks/") {
-			return nil
-		}
-		sf, err := sealOneFile(p, slashRel)
+		})
 		if err != nil {
-			return err
+			return nil, err
 		}
-		files = append(files, sf)
-		return nil
-	})
-	if err != nil {
-		return nil, err
 	}
 
 	// Linked worktree support: if .git is a gitfile, also seal hooks from the common git dir.
@@ -293,7 +374,7 @@ func collectSealedFiles(repoRoot string, pol config.Policy) ([]SealedFile, error
 				if !matchesAnyCleanGlob(cleanGlobs, rel) {
 					continue
 				}
-				sf, err := sealOneFile(filepath.Join(hooksDir, e.Name()), rel)
+				sf, err := sealOneFile(filepath.Join(hooksDir, e.Name()), rel, h, buf[:])
 				if err != nil {
 					return nil, err
 				}
@@ -306,7 +387,7 @@ func collectSealedFiles(repoRoot string, pol config.Policy) ([]SealedFile, error
 	return files, nil
 }
 
-func sealOneFile(absPath, slashRel string) (SealedFile, error) {
+func sealOneFile(absPath, slashRel string, h hash.Hash, buf []byte) (SealedFile, error) {
 	f, err := os.Open(absPath)
 	if err != nil {
 		return SealedFile{}, err
@@ -316,13 +397,25 @@ func sealOneFile(absPath, slashRel string) (SealedFile, error) {
 	if err != nil {
 		return SealedFile{}, err
 	}
-	h := sha256.New()
-	if _, err := io.Copy(h, f); err != nil {
-		return SealedFile{}, err
+	h.Reset()
+	for {
+		n, rerr := f.Read(buf)
+		if n > 0 {
+			h.Write(buf[:n])
+		}
+		if rerr == io.EOF {
+			break
+		}
+		if rerr != nil {
+			return SealedFile{}, rerr
+		}
 	}
+	var sum [32]byte
+	var hexOut [64]byte
+	hex.Encode(hexOut[:], h.Sum(sum[:0]))
 	return SealedFile{
 		Path:   slashRel,
-		SHA256: hex.EncodeToString(h.Sum(nil)),
+		SHA256: string(hexOut[:]),
 		Size:   info.Size(),
 		Mode:   uint32(info.Mode().Perm()),
 	}, nil
